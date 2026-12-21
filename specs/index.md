@@ -1,0 +1,18 @@
+# Master PRD & User Stories Index — VetFlow
+
+> **Control Plane**: Every agent reads this file first to determine active PRDs, scope, and current status.
+> `01-analysis-agent` registers new PRDs and User Stories here; downstream agents update status columns as gates pass.
+
+## Status Legend
+- `draft`: Spec drafted or contains unresolved `OPEN_QUESTION` items.
+- `ready`: PRD, User Stories, and `openapi.yaml` validated; `@vetflow/shared` compiled and ready for parallel implementation.
+- `in-progress`: Active backend/frontend worktrees in progress.
+- `in-review`: Implementation and tests complete; awaiting review/CI/human merge.
+- `done`: Merged to `main` with green CI.
+- `blocked`: Halted by `CONTRACT_ISSUE` or `BLOCKED` test failure.
+
+## PRD Board
+
+| PRD ID | Module | User Stories | Status | Contract | Backend | Frontend | i18n (`en`/`es`) | QA/E2E | PR |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| *(Pending `01-analysis-agent` run on `specs/features/_incoming/001-owners-and-pets.md`)* | MOD-01 | - | `draft` | - | ❌ | ❌ | ❌ | ❌ | - |

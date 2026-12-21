@@ -1,0 +1,14 @@
+{
+  "common": {
+    "appName": "VetFlow",
+    "language": "Idioma",
+    "spanish": "Español",
+    "english": "Inglés",
+    "save": "Guardar",
+    "cancel": "Cancelar",
+    "search": "Buscar",
+    "loading": "Cargando...",
+    "emptyState": "No se encontraron registros.",
+    "genericError": "Ocurrió un error inesperado. Inténtalo de nuevo."
+  }
+}

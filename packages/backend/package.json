@@ -1,0 +1,11 @@
+{
+  "name": "@vetflow/backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "echo 'Configure tsc once workspace dependencies are installed'",
+    "test:unit": "echo 'No backend unit tests yet'",
+    "test:integration": "echo 'No backend integration tests yet'"
+  }
+}

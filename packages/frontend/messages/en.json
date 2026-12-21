@@ -1,0 +1,14 @@
+{
+  "common": {
+    "appName": "VetFlow",
+    "language": "Language",
+    "spanish": "Spanish",
+    "english": "English",
+    "save": "Save",
+    "cancel": "Cancel",
+    "search": "Search",
+    "loading": "Loading...",
+    "emptyState": "No records found.",
+    "genericError": "Something went wrong. Please try again."
+  }
+}

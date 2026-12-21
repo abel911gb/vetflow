@@ -1,0 +1,37 @@
+project:
+  name: vetflow
+  domain: "Veterinary Clinic Management SaaS (Multi-tenant)"
+
+languages:
+  code_and_filenames: en
+  definitions_and_requirements: en
+  prd_and_user_stories_text: es
+  application_i18n_locales: [es, en]
+  application_default_locale: es
+
+stack:
+  package_manager: pnpm
+  node_version: ">=20.0.0"
+  typescript_strict: true
+  backend: fastify
+  orm: prisma
+  database: postgresql
+  frontend: nextjs
+  i18n: next-intl
+  validation: zod
+  api_contract: openapi-3.1
+  unit_integration_tests: vitest
+  e2e_tests: playwright
+
+conventions:
+  entity_base_fields: [id, tenantId, createdAt, updatedAt]
+  api_prefix: /api/v1
+  soft_delete: true
+  commit_style: conventional-commits
+  min_domain_coverage_pct: 80
+
+ai_routing:
+  ide: antigravity
+  account: google-ai-pro
+  analysis_architecture_review: "highest-reasoning-model"
+  implementation_and_tests: "fast-coding-model"

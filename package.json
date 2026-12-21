@@ -1,0 +1,18 @@
+{
+  "name": "vetflow",
+  "version": "0.1.0",
+  "private": true,
+  "description": "VetFlow — Bilingual (es/en) Veterinary Clinic Management SaaS built with Spec-Driven Agentic SDLC",
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "scripts": {
+    "lint": "pnpm -r --if-present lint",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test:unit": "pnpm -r --if-present test:unit",
+    "test:integration": "pnpm -r --if-present test:integration",
+    "test:e2e": "pnpm --filter @vetflow/e2e --if-present test",
+    "build": "pnpm -r --if-present build"
+  }
+}

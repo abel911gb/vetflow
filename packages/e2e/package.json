@@ -1,0 +1,9 @@
+{
+  "name": "@vetflow/e2e",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "echo 'No E2E tests yet'"
+  }
+}
