@@ -25,3 +25,8 @@ VetFlow is a multi-tenant SaaS management platform for independent veterinary cl
 - Agent definitions: `agents/`
 - Reusable task skills: `skills/*/SKILL.md`
 - Orchestration workflows: `workflows/WORKFLOWS.md`
+
+## Git Branching Policy
+- Primary integration branch: `develop` (all `spec/*` and `feat/*` branches must start from `develop` and open PRs targeting `develop`).
+- Production branch: `main` (updated exclusively by the human owner via release PR from `develop`).
+- Agents must NEVER push directly to `develop` or `main`.

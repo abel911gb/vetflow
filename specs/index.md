@@ -8,7 +8,7 @@
 - `ready`: PRD, User Stories, and `openapi.yaml` validated; `@vetflow/shared` compiled and ready for parallel implementation.
 - `in-progress`: Active backend/frontend worktrees in progress.
 - `in-review`: Implementation and tests complete; awaiting review/CI/human merge.
-- `done`: Merged to `main` with green CI.
+- `done`: Merged to `develop` with green CI.
 - `blocked`: Halted by `CONTRACT_ISSUE` or `BLOCKED` test failure.
 
 ## PRD Board

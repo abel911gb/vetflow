@@ -20,4 +20,4 @@ Audit the complete PR diff against the PRD, User Stories, OpenAPI contract, i18n
 - `skills/code-review/SKILL.md`
 
 ## Prohibitions
-- NEVER merge directly to `main` without explicit human approval.
+- NEVER merge directly to `develop` or `main` without explicit human approval.

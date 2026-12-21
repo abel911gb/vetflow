@@ -66,7 +66,7 @@ A PRD moves to `done` in `specs/index.md` only when all gates pass:
 
 ## 7. CI/CD, Deployment & Git Worktree Conventions
 - **CI**: GitHub Actions (`.github/workflows/ci.yml`) triggered on every push and Pull Request (human or agent).
-- **Environments**: `dev` (Docker Compose PostgreSQL), `staging` (auto-deploy on merge to `main` with migrations + `/health` smoke test), `production` (manual promotion after human approval).
+- **Environments**: `dev` (Docker Compose PostgreSQL), `staging` (auto-deploy on merge to `develop` with migrations + `/health` smoke test), `production` (manual promotion after human approval).
 - **Observability**: Structured JSON logs (Pino) with `requestId`, `tenantId`, and `locale`; OpenTelemetry-ready.
 - **Commits**: Conventional Commits in English (`feat(owners): ...`, `test(pets): ...`, `docs(specs): ...`).
 - **Branching per PRD**:
@@ -74,4 +74,4 @@ A PRD moves to `done` in `specs/index.md` only when all gates pass:
   - `feat/<prd-id>-backend` (isolated backend worktree)
   - `feat/<prd-id>-frontend` (isolated frontend worktree)
   - `feat/<prd-id>-integration` (merged integration branch for QA & final PR)
-- No direct pushes to `main`. All merges require green CI and human approval.
+- All feature and spec branches must branch off `develop` and open PRs targeting `develop`. No direct pushes to `develop` or `main`. Only the human owner promotes `develop` into `main` via release PR.

@@ -37,7 +37,7 @@
     (5) 06-review-release-agent --> Spec-driven diff review + CI gate verification
                                              |
                                              v
-        [HUMAN GATE 2: PR review, comments, agent fixes & merge to `main`]
+        [HUMAN GATE 2: PR review, comments, agent fixes & merge to `develop` (human promotes `develop` -> `main`)]
                                              |
                                              v
                             GitHub Actions CI/CD --> Deploy to Staging + Smoke Test
