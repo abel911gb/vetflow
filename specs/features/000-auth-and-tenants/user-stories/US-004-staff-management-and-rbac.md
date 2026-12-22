@@ -28,7 +28,7 @@ priority: high
 3. **Unicidad de email, aislamiento multi-tenant y control RBAC**
    - **Dado** un usuario `VET`/`RECEPTIONIST` intentando crear/editar/desactivar usuarios, o un `ADMIN` intentando usar un `email` duplicado o acceder a un `userId` de `T2`
    - **Cuando** ejecuta `POST`, `PATCH` o `DELETE` sobre `/api/v1/users`
-   - **Entonces** `VET`/`RECEPTIONIST` reciben `403 Forbidden`, un email duplicado responde `409 Conflict` (`EMAIL_ALREADY_EXISTS`) y un `userId` de `T2` responde `404 Not Found` (`USER_NOT_FOUND`).
+   - **Entonces** `VET`/`RECEPTIONIST` reciben `403 Forbidden`, un email duplicado dentro de `T1` responde `409 Conflict` (`EMAIL_ALREADY_EXISTS`, mientras que el mismo email sí está permitido en otro tenant `T2`) y un `userId` de `T2` responde `404 Not Found` (`USER_NOT_FOUND`).
 
 4. **Desactivación lógica, reactivación y UI bilingüe de personal (`BR-02`, `BR-04`)**
    - **Dado** un usuario de personal `U2` (no único `ADMIN`) desactivado mediante `DELETE /api/v1/users/{userId}` (`204 No Content`, `status = "INACTIVE"`, `deletedAt != null`, tokens revocados)
@@ -37,6 +37,6 @@ priority: high
 
 ## Notas Técnicas
 - **Endpoints**: `POST /api/v1/users`, `GET /api/v1/users`, `GET /api/v1/users/{userId}`, `PATCH /api/v1/users/{userId}`, `DELETE /api/v1/users/{userId}`
-- **Roles RBAC**: Escritura/desactivación: `ADMIN`. Lectura (`GET /users`, `GET /users/{userId}`): `ADMIN`, `VET`, `RECEPTIONIST` (ver `OPEN_QUESTION-04`).
+- **Roles RBAC**: Escritura/desactivación: `ADMIN`. Lectura (`GET /users`, `GET /users/{userId}`): `ADMIN`, `VET`, `RECEPTIONIST`.
 - **Namespaces i18n**: `staff`, `common`
-- **Dependencia de decisión**: Confirmar `OPEN_QUESTION-02`, `OPEN_QUESTION-04` y `OPEN_QUESTION-06`.
+- **Decisiones confirmadas**: `OPEN_QUESTION-02` (email único por `tenantId`), `OPEN_QUESTION-04` (lectura de `/users` para los 3 roles), `OPEN_QUESTION-05` (política de contraseñas `8..128` con letra y dígito) y `OPEN_QUESTION-06` (desactivación lógica + reactivación).
