@@ -20,3 +20,4 @@
 | [003-medical-reports](./features/003-medical-reports/prd.md) | MOD-03 | [`US-001`..`US-005`](./features/003-medical-reports/user-stories/) | `draft` | [`openapi.yaml`](./features/003-medical-reports/contracts/openapi.yaml) | ❌ | ❌ | ❌ | ❌ | - |
 | [004-inventory](./features/004-inventory/prd.md) | MOD-04 | [`US-001`..`US-005`](./features/004-inventory/user-stories/) | `draft` | [`openapi.yaml`](./features/004-inventory/contracts/openapi.yaml) | ❌ | ❌ | ❌ | ❌ | - |
 | [005-invoicing](./features/005-invoicing/prd.md) | MOD-05 | [`US-001`..`US-005`](./features/005-invoicing/user-stories/) | `draft` | [`openapi.yaml`](./features/005-invoicing/contracts/openapi.yaml) | ❌ | ❌ | ❌ | ❌ | - |
+| [006-reminders](./features/006-reminders/prd.md) | MOD-06 | [`US-001`..`US-005`](./features/006-reminders/user-stories/) | `draft` | [`openapi.yaml`](./features/006-reminders/contracts/openapi.yaml) | ❌ | ❌ | ❌ | ❌ | - |

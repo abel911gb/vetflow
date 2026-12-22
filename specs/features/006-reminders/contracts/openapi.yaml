@@ -1,0 +1,955 @@
+openapi: 3.1.0
+info:
+  title: VetFlow — Automated Reminders & Delivery Tracking API (MOD-06)
+  version: 0.1.0
+  description: >
+    Draft OpenAPI 3.1 contract for VetFlow Module 06 (Automated Reminders & Delivery Tracking).
+    All endpoints enforce multi-tenant isolation via JWT session context (tenantId is never accepted in payloads),
+    validate owner channel contact availability (email for EMAIL, phone for WHATSAPP/SMS),
+    render reminder messages in the owner's preferredLocale ('es' | 'en', fallback 'es'),
+    enforce lifecycle state transitions (PENDING -> SENT | FAILED | CANCELLED; FAILED retryable; SENT/CANCELLED terminal),
+    record immutable ReminderDeliveryAttempt audit logs,
+    and localize API error messages according to Accept-Language ('es' | 'en', default 'es').
+servers:
+  - url: /api/v1
+    description: VetFlow REST API v1
+
+security:
+  - BearerAuth: []
+
+tags:
+  - name: Reminders
+    description: Reminder scheduling, listing, updating, localized preview, and cancellation (US-001..US-004)
+  - name: DeliveryTracking
+    description: Delivery dispatch, retry handling, and immutable delivery attempt audit logs (US-005)
+
+paths:
+  /reminders:
+    get:
+      tags: [Reminders]
+      operationId: listReminders
+      summary: List paginated reminders for the authenticated clinic with operational filters
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguageHeader'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - name: status
+          in: query
+          required: false
+          description: Filter reminders by delivery status (PENDING, SENT, FAILED, CANCELLED).
+          schema:
+            $ref: '#/components/schemas/ReminderStatus'
+        - name: channel
+          in: query
+          required: false
+          description: Filter reminders by delivery channel (EMAIL, WHATSAPP, SMS).
+          schema:
+            $ref: '#/components/schemas/ReminderChannel'
+        - name: type
+          in: query
+          required: false
+          description: Filter reminders by category (VACCINATION, DEWORMING, FOLLOW_UP, APPOINTMENT).
+          schema:
+            $ref: '#/components/schemas/ReminderType'
+        - name: ownerId
+          in: query
+          required: false
+          description: Filter reminders targeting a specific owner within the clinic.
+          schema:
+            type: string
+            format: uuid
+        - name: petId
+          in: query
+          required: false
+          description: Filter reminders for a specific pet within the clinic.
+          schema:
+            type: string
+            format: uuid
+        - name: from
+          in: query
+          required: false
+          description: Filter reminders with targetDate >= from (ISO-8601 UTC date-time).
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          description: Filter reminders with targetDate <= to (ISO-8601 UTC date-time).
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: Paginated list of reminders ordered by targetDate ascending
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedRemindersResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    post:
+      tags: [Reminders]
+      operationId: createReminder
+      summary: Schedule a new reminder in PENDING status with channel contact validation and localized message rendering
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguageHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateReminderRequest'
+      responses:
+        '201':
+          description: Reminder scheduled successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReminderDetailResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ReminderReferenceConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /reminders/preview:
+    post:
+      tags: [Reminders]
+      operationId: previewReminderMessage
+      summary: Render a localized reminder message preview in the target owner's preferredLocale without persisting
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguageHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PreviewReminderRequest'
+      responses:
+        '200':
+          description: Localized reminder message preview generated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReminderPreviewResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ReminderReferenceConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /reminders/{reminderId}:
+    parameters:
+      - $ref: '#/components/parameters/AcceptLanguageHeader'
+      - $ref: '#/components/parameters/ReminderIdPath'
+    get:
+      tags: [Reminders]
+      operationId: getReminderById
+      summary: Get full reminder details including rendered localized message and audit metadata
+      responses:
+        '200':
+          description: Reminder details retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReminderDetailResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    patch:
+      tags: [Reminders]
+      operationId: updateReminder
+      summary: Update a PENDING reminder (rejected with 409 INVALID_REMINDER_TRANSITION for SENT or CANCELLED)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateReminderRequest'
+      responses:
+        '200':
+          description: Reminder updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReminderDetailResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ReminderUpdateConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /reminders/{reminderId}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/AcceptLanguageHeader'
+      - $ref: '#/components/parameters/ReminderIdPath'
+    post:
+      tags: [Reminders]
+      operationId: cancelReminder
+      summary: Cancel a PENDING or FAILED reminder (terminal CANCELLED; rejected if SENT or already CANCELLED)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelReminderRequest'
+      responses:
+        '200':
+          description: Reminder cancelled successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReminderDetailResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/TransitionConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /reminders/{reminderId}/dispatch:
+    parameters:
+      - $ref: '#/components/parameters/AcceptLanguageHeader'
+      - $ref: '#/components/parameters/ReminderIdPath'
+    post:
+      tags: [DeliveryTracking]
+      operationId: dispatchReminder
+      summary: Execute delivery for a PENDING reminder and record an immutable ReminderDeliveryAttempt
+      responses:
+        '200':
+          description: Delivery attempt executed and recorded (resulting in SENT or FAILED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryDispatchResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/TransitionConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /reminders/{reminderId}/retry:
+    parameters:
+      - $ref: '#/components/parameters/AcceptLanguageHeader'
+      - $ref: '#/components/parameters/ReminderIdPath'
+    post:
+      tags: [DeliveryTracking]
+      operationId: retryReminder
+      summary: Retry a FAILED reminder, incrementing retryCount and logging a new attempt (forbidden on SENT/CANCELLED)
+      responses:
+        '200':
+          description: Retry processed and audited successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReminderDetailResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/TransitionConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /reminders/{reminderId}/attempts:
+    parameters:
+      - $ref: '#/components/parameters/AcceptLanguageHeader'
+      - $ref: '#/components/parameters/ReminderIdPath'
+    get:
+      tags: [DeliveryTracking]
+      operationId: listReminderDeliveryAttempts
+      summary: List paginated immutable delivery attempts for a reminder
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+      responses:
+        '200':
+          description: Paginated list of delivery attempts ordered chronologically
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedDeliveryAttemptsResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT access token carrying userId, tenantId, role, and locale.
+
+  parameters:
+    AcceptLanguageHeader:
+      name: Accept-Language
+      in: header
+      required: false
+      description: Preferred response language for API validation/error messages ('es' or 'en'). Defaults to 'es'. Note that reminder message content itself renders in Owner.preferredLocale.
+      schema:
+        type: string
+        enum: [es, en]
+        default: es
+    PageQuery:
+      name: page
+      in: query
+      required: false
+      description: 1-based page number.
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    LimitQuery:
+      name: limit
+      in: query
+      required: false
+      description: Number of items per page (max 100).
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    ReminderIdPath:
+      name: reminderId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  schemas:
+    SupportedLocale:
+      type: string
+      enum: [es, en]
+
+    PetSpecies:
+      type: string
+      enum: [DOG, CAT, BIRD, RABBIT, RODENT, REPTILE, OTHER]
+
+    PetSex:
+      type: string
+      enum: [MALE, FEMALE, UNKNOWN]
+
+    PetStatus:
+      type: string
+      enum: [ACTIVE, DECEASED, INACTIVE]
+
+    AppointmentStatus:
+      type: string
+      enum: [SCHEDULED, CONFIRMED, IN_PROGRESS, COMPLETED, CANCELLED, NO_SHOW]
+
+    MedicalRecordStatus:
+      type: string
+      enum: [DRAFT, SIGNED]
+
+    ReminderType:
+      type: string
+      enum: [VACCINATION, DEWORMING, FOLLOW_UP, APPOINTMENT]
+
+    ReminderChannel:
+      type: string
+      enum: [EMAIL, WHATSAPP, SMS]
+
+    ReminderStatus:
+      type: string
+      enum: [PENDING, SENT, FAILED, CANCELLED]
+
+    DeliveryAttemptOutcome:
+      type: string
+      enum: [SENT, FAILED]
+
+    OwnerSummary:
+      type: object
+      required: [id, firstName, lastName, phone, preferredLocale]
+      properties:
+        id:
+          type: string
+          format: uuid
+        firstName:
+          type: string
+        lastName:
+          type: string
+        phone:
+          type: string
+        email:
+          type: ['string', 'null']
+          format: email
+        preferredLocale:
+          $ref: '#/components/schemas/SupportedLocale'
+
+    PetSummary:
+      type: object
+      required: [id, name, species, sex, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        species:
+          $ref: '#/components/schemas/PetSpecies'
+        breed:
+          type: ['string', 'null']
+        sex:
+          $ref: '#/components/schemas/PetSex'
+        microchipNumber:
+          type: ['string', 'null']
+        status:
+          $ref: '#/components/schemas/PetStatus'
+
+    AppointmentSummary:
+      type: object
+      required: [id, startAt, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        startAt:
+          type: string
+          format: date-time
+        status:
+          $ref: '#/components/schemas/AppointmentStatus'
+
+    MedicalRecordSummary:
+      type: object
+      required: [id, visitDate, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        visitDate:
+          type: string
+          format: date-time
+        status:
+          $ref: '#/components/schemas/MedicalRecordStatus'
+
+    Reminder:
+      type: object
+      required:
+        - id
+        - tenantId
+        - ownerId
+        - petId
+        - type
+        - channel
+        - targetDate
+        - targetLocale
+        - renderedMessage
+        - status
+        - retryCount
+        - createdBy
+        - updatedBy
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        ownerId:
+          type: string
+          format: uuid
+        petId:
+          type: string
+          format: uuid
+        appointmentId:
+          type: ['string', 'null']
+          format: uuid
+        medicalRecordId:
+          type: ['string', 'null']
+          format: uuid
+        type:
+          $ref: '#/components/schemas/ReminderType'
+        channel:
+          $ref: '#/components/schemas/ReminderChannel'
+        targetDate:
+          type: string
+          format: date-time
+        targetLocale:
+          $ref: '#/components/schemas/SupportedLocale'
+        customMessage:
+          type: ['string', 'null']
+          maxLength: 1000
+        renderedSubject:
+          type: ['string', 'null']
+          maxLength: 255
+        renderedMessage:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        status:
+          $ref: '#/components/schemas/ReminderStatus'
+        retryCount:
+          type: integer
+          minimum: 0
+        lastAttemptAt:
+          type: ['string', 'null']
+          format: date-time
+        sentAt:
+          type: ['string', 'null']
+          format: date-time
+        failureReason:
+          type: ['string', 'null']
+          maxLength: 500
+        cancellationReason:
+          type: ['string', 'null']
+          maxLength: 500
+        createdBy:
+          type: string
+          format: uuid
+        updatedBy:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    ReminderDetail:
+      allOf:
+        - $ref: '#/components/schemas/Reminder'
+        - type: object
+          required: [owner, pet]
+          properties:
+            owner:
+              $ref: '#/components/schemas/OwnerSummary'
+            pet:
+              $ref: '#/components/schemas/PetSummary'
+            appointment:
+              oneOf:
+                - $ref: '#/components/schemas/AppointmentSummary'
+                - type: 'null'
+            medicalRecord:
+              oneOf:
+                - $ref: '#/components/schemas/MedicalRecordSummary'
+                - type: 'null'
+
+    ReminderDeliveryAttempt:
+      type: object
+      required:
+        - id
+        - tenantId
+        - reminderId
+        - attemptNumber
+        - channel
+        - localeUsed
+        - recipientContact
+        - renderedMessage
+        - outcome
+        - attemptedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        reminderId:
+          type: string
+          format: uuid
+        attemptNumber:
+          type: integer
+          minimum: 1
+        channel:
+          $ref: '#/components/schemas/ReminderChannel'
+        localeUsed:
+          $ref: '#/components/schemas/SupportedLocale'
+        recipientContact:
+          type: string
+          minLength: 1
+          maxLength: 255
+        renderedSubject:
+          type: ['string', 'null']
+          maxLength: 255
+        renderedMessage:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        outcome:
+          $ref: '#/components/schemas/DeliveryAttemptOutcome'
+        providerMessageId:
+          type: ['string', 'null']
+          maxLength: 255
+        failureReason:
+          type: ['string', 'null']
+          maxLength: 500
+        triggeredBy:
+          type: ['string', 'null']
+          format: uuid
+        attemptedAt:
+          type: string
+          format: date-time
+
+    CreateReminderRequest:
+      type: object
+      required: [ownerId, petId, type, channel, targetDate]
+      additionalProperties: false
+      properties:
+        ownerId:
+          type: string
+          format: uuid
+        petId:
+          type: string
+          format: uuid
+        appointmentId:
+          type: ['string', 'null']
+          format: uuid
+        medicalRecordId:
+          type: ['string', 'null']
+          format: uuid
+        type:
+          $ref: '#/components/schemas/ReminderType'
+        channel:
+          $ref: '#/components/schemas/ReminderChannel'
+        targetDate:
+          type: string
+          format: date-time
+        customMessage:
+          type: ['string', 'null']
+          maxLength: 1000
+
+    UpdateReminderRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        type:
+          $ref: '#/components/schemas/ReminderType'
+        channel:
+          $ref: '#/components/schemas/ReminderChannel'
+        targetDate:
+          type: string
+          format: date-time
+        customMessage:
+          type: ['string', 'null']
+          maxLength: 1000
+
+    PreviewReminderRequest:
+      type: object
+      required: [ownerId, petId, type, channel, targetDate]
+      additionalProperties: false
+      properties:
+        ownerId:
+          type: string
+          format: uuid
+        petId:
+          type: string
+          format: uuid
+        type:
+          $ref: '#/components/schemas/ReminderType'
+        channel:
+          $ref: '#/components/schemas/ReminderChannel'
+        targetDate:
+          type: string
+          format: date-time
+        customMessage:
+          type: ['string', 'null']
+          maxLength: 1000
+
+    CancelReminderRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        cancellationReason:
+          type: ['string', 'null']
+          maxLength: 500
+
+    ReminderDetailResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/ReminderDetail'
+
+    ReminderPreviewResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [targetLocale, renderedMessage]
+          properties:
+            targetLocale:
+              $ref: '#/components/schemas/SupportedLocale'
+            renderedSubject:
+              type: ['string', 'null']
+            renderedMessage:
+              type: string
+
+    DeliveryDispatchResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [reminder, attempt]
+          properties:
+            reminder:
+              $ref: '#/components/schemas/ReminderDetail'
+            attempt:
+              $ref: '#/components/schemas/ReminderDeliveryAttempt'
+
+    PaginationMeta:
+      type: object
+      required: [page, limit, total, totalPages]
+      properties:
+        page:
+          type: integer
+          minimum: 1
+        limit:
+          type: integer
+          minimum: 1
+        total:
+          type: integer
+          minimum: 0
+        totalPages:
+          type: integer
+          minimum: 0
+
+    PaginatedRemindersResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReminderDetail'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    PaginatedDeliveryAttemptsResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReminderDeliveryAttempt'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    ApiErrorDetail:
+      type: object
+      required: [message]
+      properties:
+        field:
+          type: string
+        message:
+          type: string
+        code:
+          type: string
+
+    ApiErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, details]
+          properties:
+            code:
+              type: string
+              description: >
+                Stable English SCREAMING_SNAKE_CASE error code (e.g., VALIDATION_ERROR, UNAUTHORIZED,
+                FORBIDDEN, REMINDER_NOT_FOUND, OWNER_NOT_FOUND, PET_NOT_FOUND, APPOINTMENT_NOT_FOUND,
+                MEDICAL_RECORD_NOT_FOUND, PET_OWNER_MISMATCH, APPOINTMENT_MISMATCH,
+                MEDICAL_RECORD_PET_MISMATCH, OWNER_CHANNEL_CONTACT_MISSING, INVALID_REMINDER_TRANSITION).
+            message:
+              type: string
+              description: Localized human-readable error message matching Accept-Language.
+            details:
+              type: array
+              items:
+                $ref: '#/components/schemas/ApiErrorDetail'
+
+  responses:
+    ValidationError:
+      description: Request validation failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: VALIDATION_ERROR
+              message: Los datos proporcionados no son válidos.
+              details:
+                - field: targetDate
+                  message: La fecha objetivo debe ser una fecha ISO-8601 válida.
+                  code: INVALID_DATE
+    UnauthorizedError:
+      description: Missing or invalid authentication token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: UNAUTHORIZED
+              message: Se requiere autenticación válida.
+              details: []
+    ForbiddenError:
+      description: Authenticated user lacks required role
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: FORBIDDEN
+              message: No tienes permisos para realizar esta acción sobre recordatorios.
+              details: []
+    NotFoundError:
+      description: Reminder, owner, pet, appointment, or medical record not found in the authenticated tenant
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: REMINDER_NOT_FOUND
+              message: No se encontró el recordatorio solicitado.
+              details: []
+    ReminderReferenceConflictError:
+      description: Missing required contact info for chosen channel or cross-entity ownership mismatch
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          examples:
+            missingChannelContact:
+              summary: Owner lacks email/phone for the selected channel
+              value:
+                error:
+                  code: OWNER_CHANNEL_CONTACT_MISSING
+                  message: El propietario no tiene un correo electrónico registrado para enviar recordatorios por EMAIL.
+                  details:
+                    - field: channel
+                      message: Falta el correo electrónico del propietario.
+                      code: OWNER_CHANNEL_CONTACT_MISSING
+            petOwnerMismatch:
+              summary: Pet does not belong to selected owner
+              value:
+                error:
+                  code: PET_OWNER_MISMATCH
+                  message: La mascota seleccionada no pertenece al propietario indicado.
+                  details:
+                    - field: petId
+                      message: La mascota no corresponde al propietario seleccionado.
+                      code: PET_OWNER_MISMATCH
+    ReminderUpdateConflictError:
+      description: Missing channel contact or reminder is in a non-editable/terminal status
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          examples:
+            invalidTransition:
+              summary: Reminder cannot be edited once SENT or CANCELLED
+              value:
+                error:
+                  code: INVALID_REMINDER_TRANSITION
+                  message: No se puede modificar un recordatorio que ya fue enviado o cancelado.
+                  details: []
+            missingChannelContact:
+              summary: Owner lacks required contact for updated channel
+              value:
+                error:
+                  code: OWNER_CHANNEL_CONTACT_MISSING
+                  message: El propietario no tiene el contacto requerido para el canal seleccionado.
+                  details:
+                    - field: channel
+                      message: Dato de contacto faltante para el canal.
+                      code: OWNER_CHANNEL_CONTACT_MISSING
+    TransitionConflictError:
+      description: Forbidden lifecycle transition (e.g., SENT or CANCELLED back to PENDING, or retrying a SENT reminder)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: INVALID_REMINDER_TRANSITION
+              message: La transición solicitada no está permitida desde el estado terminal actual del recordatorio.
+              details:
+                - field: status
+                  message: Un recordatorio SENT o CANCELLED no puede volver a PENDING.
+                  code: INVALID_REMINDER_TRANSITION
+    InternalError:
+      description: Unexpected server error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: INTERNAL_ERROR
+              message: Ocurrió un error interno del servidor.
+              details: []
