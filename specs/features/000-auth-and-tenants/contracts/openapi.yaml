@@ -1,0 +1,960 @@
+openapi: 3.1.0
+info:
+  title: VetFlow — Auth, Tenants, Staff & Clinic Configuration API (MOD-00)
+  version: 0.1.0
+  description: >
+    Draft OpenAPI 3.1 contract for VetFlow Module 00 (Foundation / MVP Prerequisite).
+    Covers clinic (Tenant) onboarding and operational settings, JWT authentication
+    (Access Token + Refresh Token carrying userId, tenantId, role, and locale),
+    session lifecycle (/login, /refresh, /logout, /me), staff (User) CRUD with RBAC and soft deactivation,
+    strict multi-tenant isolation (tenantId derived exclusively from JWT),
+    and localized error messages via Accept-Language ('es' | 'en', default 'es').
+servers:
+  - url: /api/v1
+    description: VetFlow REST API v1
+
+security:
+  - BearerAuth: []
+
+tags:
+  - name: Tenants
+    description: Clinic onboarding and current clinic operational configuration (US-001)
+  - name: Auth
+    description: JWT login, token refresh, logout, and current session profile (US-002, US-003)
+  - name: Users
+    description: Tenant-scoped staff management, RBAC roles, and soft deactivation (US-004)
+
+paths:
+  /tenants/register:
+    post:
+      tags: [Tenants]
+      operationId: registerClinic
+      summary: Register a new clinic (Tenant) with an initial ADMIN user and issue initial JWT tokens
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguageHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterClinicRequest'
+      responses:
+        '201':
+          description: Clinic and initial ADMIN user created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSessionResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '409':
+          $ref: '#/components/responses/EmailConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /tenant:
+    get:
+      tags: [Tenants]
+      operationId: getCurrentTenant
+      summary: Get operational configuration for the authenticated clinic (tenantId derived from JWT)
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguageHeader'
+      responses:
+        '200':
+          description: Clinic configuration retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    patch:
+      tags: [Tenants]
+      operationId: updateCurrentTenant
+      summary: Update operational configuration for the authenticated clinic (ADMIN only)
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguageHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateTenantRequest'
+      responses:
+        '200':
+          description: Clinic configuration updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      summary: Authenticate staff credentials and issue Access Token + Refresh Token
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguageHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Authenticated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSessionResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/InvalidCredentialsError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      operationId: refreshToken
+      summary: Rotate Refresh Token and issue a fresh Access Token + Refresh Token pair
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguageHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshTokenRequest'
+      responses:
+        '200':
+          description: Token pair refreshed successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPairResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/InvalidRefreshTokenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logout
+      summary: Revoke current refresh token / session
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguageHeader'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LogoutRequest'
+      responses:
+        '204':
+          description: Session logged out and refresh token revoked
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      operationId: getCurrentSession
+      summary: Get current authenticated user profile and clinic configuration
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguageHeader'
+      responses:
+        '200':
+          description: Current user and clinic retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionProfileResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    patch:
+      tags: [Auth]
+      operationId: updateCurrentSessionProfile
+      summary: Update own display name and runtime locale preference (role/tenant/status cannot be modified)
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguageHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMeRequest'
+      responses:
+        '200':
+          description: Own profile updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /users:
+    get:
+      tags: [Users]
+      operationId: listUsers
+      summary: List paginated staff users within the authenticated clinic (filterable by role and status)
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguageHeader'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - name: role
+          in: query
+          required: false
+          description: Filter staff users by RBAC role (e.g., VET for clinical selectors).
+          schema:
+            $ref: '#/components/schemas/UserRole'
+        - name: status
+          in: query
+          required: false
+          description: Filter staff users by status (ACTIVE or INACTIVE).
+          schema:
+            $ref: '#/components/schemas/UserStatus'
+        - name: q
+          in: query
+          required: false
+          description: Optional search term matching user name or email.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+      responses:
+        '200':
+          description: Paginated list of clinic staff users
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedUsersResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    post:
+      tags: [Users]
+      operationId: createUser
+      summary: Create a new staff user within the authenticated clinic (ADMIN only)
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguageHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUserRequest'
+      responses:
+        '201':
+          description: Staff user created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/EmailConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /users/{userId}:
+    parameters:
+      - $ref: '#/components/parameters/AcceptLanguageHeader'
+      - $ref: '#/components/parameters/UserIdPath'
+    get:
+      tags: [Users]
+      operationId: getUserById
+      summary: Get a staff user by ID within the authenticated clinic
+      responses:
+        '200':
+          description: Staff user retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/UserNotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    patch:
+      tags: [Users]
+      operationId: updateUser
+      summary: Update staff user profile, RBAC role, or active/inactive status (ADMIN only; protects last active ADMIN)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserRequest'
+      responses:
+        '200':
+          description: Staff user updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/UserNotFoundError'
+        '409':
+          $ref: '#/components/responses/UserConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    delete:
+      tags: [Users]
+      operationId: deactivateUser
+      summary: Soft-deactivate a staff user (ADMIN only; sets status=INACTIVE, deletedAt, revokes sessions; protects last active ADMIN)
+      responses:
+        '204':
+          description: Staff user deactivated successfully
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/UserNotFoundError'
+        '409':
+          $ref: '#/components/responses/LastAdminConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT access token carrying userId, tenantId, role, and locale.
+
+  parameters:
+    AcceptLanguageHeader:
+      name: Accept-Language
+      in: header
+      required: false
+      description: Preferred response language for localized error messages ('es' or 'en'). Defaults to 'es'.
+      schema:
+        type: string
+        enum: [es, en]
+        default: es
+    PageQuery:
+      name: page
+      in: query
+      required: false
+      description: 1-based page number.
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    LimitQuery:
+      name: limit
+      in: query
+      required: false
+      description: Number of items per page (max 100).
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    UserIdPath:
+      name: userId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  schemas:
+    SupportedLocale:
+      type: string
+      enum: [es, en]
+
+    UserRole:
+      type: string
+      enum: [ADMIN, VET, RECEPTIONIST]
+
+    UserStatus:
+      type: string
+      enum: [ACTIVE, INACTIVE]
+
+    Tenant:
+      type: object
+      required:
+        - id
+        - name
+        - defaultLocale
+        - currency
+        - timezone
+        - defaultTaxRatePct
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        defaultLocale:
+          $ref: '#/components/schemas/SupportedLocale'
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+          description: ISO-4217 3-letter currency code (e.g., EUR, USD, MXN).
+        timezone:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: IANA timezone identifier (e.g., Europe/Madrid, UTC).
+        defaultTaxRatePct:
+          type: number
+          minimum: 0
+          maximum: 100
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    User:
+      type: object
+      required:
+        - id
+        - tenantId
+        - email
+        - firstName
+        - lastName
+        - role
+        - locale
+        - status
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+          maxLength: 255
+        firstName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        lastName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        role:
+          $ref: '#/components/schemas/UserRole'
+        locale:
+          $ref: '#/components/schemas/SupportedLocale'
+        status:
+          $ref: '#/components/schemas/UserStatus'
+        createdBy:
+          type: ['string', 'null']
+          format: uuid
+        updatedBy:
+          type: ['string', 'null']
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        deletedAt:
+          type: ['string', 'null']
+          format: date-time
+
+    RegisterClinicRequest:
+      type: object
+      required: [clinicName, email, password, firstName, lastName]
+      additionalProperties: false
+      properties:
+        clinicName:
+          type: string
+          minLength: 1
+          maxLength: 150
+        defaultLocale:
+          $ref: '#/components/schemas/SupportedLocale'
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+          default: EUR
+        timezone:
+          type: string
+          minLength: 1
+          maxLength: 64
+          default: UTC
+        defaultTaxRatePct:
+          type: number
+          minimum: 0
+          maximum: 100
+          default: 0
+        email:
+          type: string
+          format: email
+          maxLength: 255
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 128
+        firstName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        lastName:
+          type: string
+          minLength: 1
+          maxLength: 100
+
+    UpdateTenantRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        defaultLocale:
+          $ref: '#/components/schemas/SupportedLocale'
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+        timezone:
+          type: string
+          minLength: 1
+          maxLength: 64
+        defaultTaxRatePct:
+          type: number
+          minimum: 0
+          maximum: 100
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+        password:
+          type: string
+          format: password
+          minLength: 1
+          maxLength: 128
+
+    RefreshTokenRequest:
+      type: object
+      required: [refreshToken]
+      additionalProperties: false
+      properties:
+        refreshToken:
+          type: string
+          minLength: 1
+
+    LogoutRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        refreshToken:
+          type: string
+          minLength: 1
+
+    UpdateMeRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        firstName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        lastName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        locale:
+          $ref: '#/components/schemas/SupportedLocale'
+
+    CreateUserRequest:
+      type: object
+      required: [email, password, firstName, lastName, role]
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 128
+        firstName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        lastName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        role:
+          $ref: '#/components/schemas/UserRole'
+        locale:
+          $ref: '#/components/schemas/SupportedLocale'
+
+    UpdateUserRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        firstName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        lastName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        role:
+          $ref: '#/components/schemas/UserRole'
+        locale:
+          $ref: '#/components/schemas/SupportedLocale'
+        status:
+          $ref: '#/components/schemas/UserStatus'
+
+    TokenPair:
+      type: object
+      required: [accessToken, refreshToken, expiresInSeconds]
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        expiresInSeconds:
+          type: integer
+          minimum: 1
+
+    AuthSessionResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [accessToken, refreshToken, expiresInSeconds, user, tenant]
+          properties:
+            accessToken:
+              type: string
+            refreshToken:
+              type: string
+            expiresInSeconds:
+              type: integer
+              minimum: 1
+            user:
+              $ref: '#/components/schemas/User'
+            tenant:
+              $ref: '#/components/schemas/Tenant'
+
+    TokenPairResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/TokenPair'
+
+    SessionProfileResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [user, tenant]
+          properties:
+            user:
+              $ref: '#/components/schemas/User'
+            tenant:
+              $ref: '#/components/schemas/Tenant'
+
+    TenantResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Tenant'
+
+    UserResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/User'
+
+    PaginationMeta:
+      type: object
+      required: [page, limit, total, totalPages]
+      properties:
+        page:
+          type: integer
+          minimum: 1
+        limit:
+          type: integer
+          minimum: 1
+        total:
+          type: integer
+          minimum: 0
+        totalPages:
+          type: integer
+          minimum: 0
+
+    PaginatedUsersResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/User'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    ApiErrorDetail:
+      type: object
+      required: [message]
+      properties:
+        field:
+          type: string
+        message:
+          type: string
+        code:
+          type: string
+
+    ApiErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, details]
+          properties:
+            code:
+              type: string
+              description: >
+                Stable English SCREAMING_SNAKE_CASE error code (e.g., VALIDATION_ERROR, UNAUTHORIZED,
+                INVALID_CREDENTIALS, ACCOUNT_INACTIVE, INVALID_REFRESH_TOKEN, FORBIDDEN, USER_NOT_FOUND,
+                EMAIL_ALREADY_EXISTS, LAST_ADMIN_CANNOT_BE_DISABLED).
+            message:
+              type: string
+              description: Localized human-readable error message matching Accept-Language.
+            details:
+              type: array
+              items:
+                $ref: '#/components/schemas/ApiErrorDetail'
+
+  responses:
+    ValidationError:
+      description: Request validation failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: VALIDATION_ERROR
+              message: Los datos proporcionados no son válidos.
+              details:
+                - field: currency
+                  message: La moneda debe ser un código ISO-4217 de 3 letras en mayúsculas.
+                  code: INVALID_FORMAT
+    UnauthorizedError:
+      description: Missing or invalid Access Token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: UNAUTHORIZED
+              message: Se requiere autenticación válida.
+              details: []
+    InvalidCredentialsError:
+      description: Wrong email/password or inactive user account
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          examples:
+            invalidCredentials:
+              summary: Incorrect email or password
+              value:
+                error:
+                  code: INVALID_CREDENTIALS
+                  message: Correo electrónico o contraseña incorrectos.
+                  details: []
+            accountInactive:
+              summary: User account is deactivated
+              value:
+                error:
+                  code: ACCOUNT_INACTIVE
+                  message: La cuenta de usuario se encuentra desactivada.
+                  details: []
+    InvalidRefreshTokenError:
+      description: Expired, revoked, or malformed Refresh Token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: INVALID_REFRESH_TOKEN
+              message: El token de actualización es inválido o ha expirado.
+              details: []
+    ForbiddenError:
+      description: Authenticated user lacks required RBAC role (ADMIN)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: FORBIDDEN
+              message: No tienes permisos suficientes para realizar esta acción.
+              details: []
+    UserNotFoundError:
+      description: Staff user not found or belongs to another tenant
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: USER_NOT_FOUND
+              message: No se encontró el usuario solicitado.
+              details: []
+    EmailConflictError:
+      description: Email address already registered
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: EMAIL_ALREADY_EXISTS
+              message: Ya existe una cuenta registrada con ese correo electrónico.
+              details:
+                - field: email
+                  message: El correo electrónico ya está en uso.
+                  code: EMAIL_ALREADY_EXISTS
+    LastAdminConflictError:
+      description: Cannot deactivate or demote the last active ADMIN of the clinic
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: LAST_ADMIN_CANNOT_BE_DISABLED
+              message: No se puede desactivar ni cambiar el rol del último administrador activo de la clínica.
+              details: []
+    UserConflictError:
+      description: Duplicate email or last active ADMIN protection conflict
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          examples:
+            lastAdmin:
+              summary: Last active ADMIN protection
+              value:
+                error:
+                  code: LAST_ADMIN_CANNOT_BE_DISABLED
+                  message: No se puede desactivar ni cambiar el rol del último administrador activo de la clínica.
+                  details: []
+            emailConflict:
+              summary: Duplicate email
+              value:
+                error:
+                  code: EMAIL_ALREADY_EXISTS
+                  message: Ya existe una cuenta registrada con ese correo electrónico.
+                  details:
+                    - field: email
+                      message: El correo electrónico ya está en uso.
+                      code: EMAIL_ALREADY_EXISTS
+    InternalError:
+      description: Unexpected server error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: INTERNAL_ERROR
+              message: Ocurrió un error interno del servidor.
+              details: []

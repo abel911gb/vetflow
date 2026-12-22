@@ -1,0 +1,170 @@
+# PRD-000: Autenticación, Tenants, Personal y Configuración de Clínica (`MOD-00`)
+
+- **ID**: `000-auth-and-tenants`
+- **Módulo**: `MOD-00` (Base Fundacional / Prerequisito MVP)
+- **Estado**: `draft`
+- **Contrato asociado**: [`contracts/openapi.yaml`](./contracts/openapi.yaml)
+- **Intake de origen**: [`specs/features/_incoming/000-auth-and-tenants.md`](../_incoming/000-auth-and-tenants.md)
+
+---
+
+## 1. Objetivo
+
+Entregar el módulo fundacional de **VetFlow** (`MOD-00`), prerequisito técnico y de seguridad para `MOD-01` a `MOD-06`: alta y configuración operativa de la clínica (`Tenant`: `defaultLocale`, `currency`, `timezone`, `defaultTaxRatePct`); ciclo completo de autenticación JWT (`Access Token` + `Refresh Token` con `userId`, `tenantId`, `role` y `locale`), refresco, cierre de sesión y perfil `/me`; gestión de personal (`User`) con roles RBAC (`ADMIN`, `VET`, `RECEPTIONIST`) y desactivación lógica protegiendo al último `ADMIN` activo; y el App Shell autenticado bilingüe (`es` / `en`) con protección de rutas en Next.js (App Router).
+
+---
+
+## 2. Alcance
+
+### Incluido (In Scope)
+- Registro/onboarding inicial de clínica (`Tenant`) junto con su primer usuario `ADMIN`, y consulta/actualización de configuración operativa de la clínica (`name`, `defaultLocale`, `currency`, `timezone`, `defaultTaxRatePct`) (`FR-00.1`).
+- Autenticación con credenciales (`POST /api/v1/auth/login`), rotación de sesión (`POST /api/v1/auth/refresh`), revocación/cierre de sesión (`POST /api/v1/auth/logout`) y consulta/edición de sesión actual (`GET/PATCH /api/v1/auth/me` con preferencia de idioma `locale`) (`FR-00.2`).
+- Gestión de personal (`User`) dentro del mismo `tenantId`: alta por `ADMIN`, listado paginado y filtrable por `role` y `status` (accesible a personal autorizado para poblar selectores de `VET` en `MOD-02`/`MOD-03`), consulta de detalle, actualización de perfil/rol/estado y desactivación lógica protegiendo al último `ADMIN` activo (`409 Conflict`, `LAST_ADMIN_CANNOT_BE_DISABLED`) (`FR-00.3`, `BR-02`).
+- Vistas de interfaz en Next.js (App Router): `/login` (y vista de onboarding si se habilita registro público), App Shell protegido con navegación lateral/cabecera sensible al rol (`ADMIN`, `VET`, `RECEPTIONIST`), manejo transparente de refresco / redirección ante `401`, páginas de configuración de clínica y gestión de personal (`ADMIN`), y cambio dinámico de idioma mediante `LanguageSwitcher` (`FR-00.4`, `BR-04`).
+
+### Excluido (Out of Scope)
+- Entidades y endpoints propios de `MOD-01` (Propietarios y Mascotas), `MOD-02` (Citas), `MOD-03` (Historias Clínicas), `MOD-04` (Inventario), `MOD-05` (Facturación) y `MOD-06` (Recordatorios).
+- Inicio de sesión social (OAuth/SSO), autenticación multifactor (MFA/2FA), recuperación de contraseña por email (hasta integrar proveedor de correo) o facturación de suscripciones SaaS de VetFlow.
+- Implementación de código de aplicación dentro de `packages/` en esta fase de especificación.
+
+### Infraestructura base existente en `packages/`
+Durante la inspección de `packages/` se confirmó que la base técnica ya cuenta con:
+- `packages/shared`: `SUPPORTED_LOCALES` (`['es', 'en']`), `DEFAULT_LOCALE = 'es'`, `PaginationQuerySchema`, `PaginationMetaSchema`, `createPaginatedResponseSchema` y `ApiErrorEnvelopeSchema`.
+- `packages/backend`: `resolveLocale` para `Accept-Language`, logger estructurado (Pino) con `requestId` y `locale`, manejador estándar de errores y `GET /api/v1/health`. `packages/backend/prisma/schema.prisma` aún no define modelos de dominio (`Tenant`, `User`, `RefreshToken`).
+- `packages/frontend`: `next-intl` configurado con `messages/es.json` y `messages/en.json` (namespace `common`), `LanguageSwitcher` y cookie `vetflow_locale`.
+
+---
+
+## 3. Referencias (`FR-*` / `BR-*`)
+
+| Código | Descripción de trazabilidad |
+| :--- | :--- |
+| `FR-00.1` | Alta y configuración de clínica (`Tenant`): registrar clínica con `ADMIN` inicial y leer/actualizar `name`, `defaultLocale`, `currency`, `timezone` y `defaultTaxRatePct`. |
+| `FR-00.2` | Autenticación y ciclo de sesión (`Auth`): login con emisión de Access Token + Refresh Token JWT (`userId`, `tenantId`, `role`, `locale`), refresh, logout/revocación y `/me` con actualización de idioma. |
+| `FR-00.3` | Gestión de personal y roles (`User`): crear, listar (paginado, filtrable por `role` y estado), actualizar rol/perfil y desactivar/reactivar dentro del tenant; impedir desactivar o degradar al último `ADMIN` activo; consulta de personal activo (p. ej. `VET`) para módulos clínicos. |
+| `FR-00.4` | App Shell autenticado y protección de rutas: vistas bilingües de login/onboarding, layout protegido con navegación por rol y refresco transparente / redirección `401`. |
+| `BR-01` | Aislamiento multi-tenant estricto: `tenantId` se deriva únicamente del JWT autenticado (nunca del payload del cliente). |
+| `BR-02` | Borrado lógico (`Soft Delete`): desactivación de usuarios mediante `status = INACTIVE` y `deletedAt` conservando trazabilidad de auditoría en el sistema. |
+| `BR-03` | Trazabilidad y auditoría: `createdBy`, `updatedBy` y marcas UTC (`createdAt`, `updatedAt`, `deletedAt`, `revokedAt`). |
+| `BR-04` | Soporte multilenguaje (`es` / `en`): cambio de idioma en tiempo real, errores API vía `Accept-Language`, sincronización de `User.locale` / `Tenant.defaultLocale` y paridad estricta en `es.json` / `en.json`. |
+
+---
+
+## 4. Modelo de datos conceptual
+
+### Entidad `Tenant`
+| Campo | Tipo conceptual | Obligatorio | Descripción / Restricciones |
+| :--- | :--- | :--- | :--- |
+| `id` | UUID | Sí | Identificador único de la clínica generado por el servidor. |
+| `name` | String (1..150) | Sí | Nombre comercial de la clínica veterinaria. |
+| `defaultLocale` | Enum (`es` \| `en`) | Sí | Idioma predeterminado de la clínica (por defecto `'es'`). |
+| `currency` | String (3 chars ISO-4217) | Sí | Moneda de facturación/catálogo (p. ej. `EUR`, `USD`, `MXN`). |
+| `timezone` | String (IANA, <=64) | Sí | Zona horaria IANA de la clínica (p. ej. `Europe/Madrid`, `UTC`). |
+| `defaultTaxRatePct` | Decimal (0..100) | Sí | Tasa de impuesto predeterminada consumida por `MOD-05` (por defecto `0`). |
+| `createdAt` | DateTime (UTC) | Sí | Fecha/hora de creación. |
+| `updatedAt` | DateTime (UTC) | Sí | Fecha/hora de última actualización. |
+
+### Entidad `User`
+| Campo | Tipo conceptual | Obligatorio | Descripción / Restricciones |
+| :--- | :--- | :--- | :--- |
+| `id` | UUID | Sí | Identificador único del usuario generado por el servidor. |
+| `tenantId` | UUID | Sí | Identificador de la clínica (indexado). |
+| `email` | String (Email, <=255) | Sí | Correo electrónico de acceso (ver `OPEN_QUESTION-02`). |
+| `passwordHash` | String | Sí | Hash seguro de contraseña (nunca expuesto en respuestas API). |
+| `firstName` | String (1..100) | Sí | Nombre del miembro del personal. |
+| `lastName` | String (1..100) | Sí | Apellidos del miembro del personal. |
+| `role` | Enum `UserRole` | Sí | Valores en inglés: `ADMIN`, `VET`, `RECEPTIONIST`. |
+| `locale` | Enum (`es` \| `en`) | Sí | Preferencia de idioma del usuario (por defecto `Tenant.defaultLocale`). |
+| `status` | Enum `UserStatus` | Sí | Valores en inglés: `ACTIVE`, `INACTIVE` (por defecto `ACTIVE`). |
+| `createdBy` | UUID \| null | No | Usuario que creó la cuenta (`null` en el `ADMIN` inicial de onboarding). |
+| `updatedBy` | UUID \| null | No | Último usuario que modificó o desactivó la cuenta. |
+| `createdAt` | DateTime (UTC) | Sí | Fecha/hora de creación. |
+| `updatedAt` | DateTime (UTC) | Sí | Fecha/hora de última actualización. |
+| `deletedAt` | DateTime (UTC) \| null | No | Marca UTC de desactivación lógica (`BR-02`). |
+
+### Entidad `RefreshToken`
+| Campo | Tipo conceptual | Obligatorio | Descripción / Restricciones |
+| :--- | :--- | :--- | :--- |
+| `id` | UUID | Sí | Identificador único del token/sesión. |
+| `tenantId` | UUID | Sí | Clínica asociada. |
+| `userId` | UUID | Sí | Usuario propietario de la sesión. |
+| `tokenHash` | String | Sí | Hash criptográfico del refresh token (nunca almacenado en claro). |
+| `expiresAt` | DateTime (UTC) | Sí | Fecha de expiración de la sesión. |
+| `revokedAt` | DateTime (UTC) \| null | No | Fecha UTC de revocación por rotación o logout (`null` si vigente). |
+| `createdAt` | DateTime (UTC) | Sí | Fecha/hora de emisión. |
+
+---
+
+## 5. Reglas de negocio
+
+1. **Aislamiento multi-tenant estricto (`BR-01`)**:
+   - Todo endpoint autenticado obtiene `tenantId`, `userId`, `role` y `locale` exclusivamente desde el JWT verificado. Nunca se acepta `tenantId` en el payload para leer o mutar recursos de otra clínica.
+   - `GET/PATCH /api/v1/tenant` operan siempre sobre el `tenantId` del JWT actual (sin parámetro `:tenantId` en ruta).
+   - Cualquier intento de acceder a un `userId` de otro tenant responde `404 Not Found` (`USER_NOT_FOUND`).
+2. **Seguridad de credenciales y tokens (`FR-00.2`)**:
+   - Las contraseñas se almacenan únicamente con hash seguro (`argon2id` o `bcrypt`) y jamás se retornan en la API.
+   - El JWT Access Token contiene los claims obligatorios `{ userId, tenantId, role, locale }`.
+   - Credenciales erróneas o cuentas en estado `INACTIVE` (`deletedAt != null`) responden `401 Unauthorized` (`INVALID_CREDENTIALS` / `ACCOUNT_INACTIVE`).
+   - El refresco rota el `RefreshToken` (revocando el token anterior); usar un token expirado o revocado responde `401 Unauthorized` (`INVALID_REFRESH_TOKEN`).
+3. **Protección del último `ADMIN` activo (`FR-00.3`)**:
+   - No se puede desactivar (`DELETE /users/{userId}` o `PATCH` con `status = INACTIVE`) ni cambiar el rol a `VET`/`RECEPTIONIST` del único usuario `ADMIN` con `status = ACTIVE` del tenant. En ese caso, la operación responde `409 Conflict` (`LAST_ADMIN_CANNOT_BE_DISABLED`).
+4. **Control de acceso basado en roles (RBAC)**:
+   - `PATCH /api/v1/tenant`, `POST /api/v1/users`, `PATCH /api/v1/users/{userId}` y `DELETE /api/v1/users/{userId}` son exclusivos de `ADMIN` (`403 Forbidden` para `VET` y `RECEPTIONIST`).
+   - `GET /api/v1/tenant`, `GET /api/v1/auth/me`, `PATCH /api/v1/auth/me`, `GET /api/v1/users` y `GET /api/v1/users/{userId}` están disponibles para personal autenticado del mismo tenant (ver `OPEN_QUESTION-04`).
+   - `PATCH /api/v1/auth/me` solo permite actualizar `firstName`, `lastName` y `locale`; cualquier intento de enviar `role`, `tenantId` o `status` es rechazado (`400` `VALIDATION_ERROR`).
+5. **Paginación estándar**: `GET /api/v1/users` usa `?page=1&limit=20` (máx. `100`) y retorna `{ data: [...], meta: { page, limit, total, totalPages } }`.
+
+---
+
+## 6. Requisitos multilenguaje (`es` / `en`)
+
+- **Backend**:
+  - Resolver idioma mediante `resolveLocale(Accept-Language)` con respaldo al `locale` del usuario en JWT, luego `Tenant.defaultLocale` y `'es'`.
+  - Mantener códigos estables en inglés (`SCREAMING_SNAKE_CASE`) en `error.code` y mensajes localizados en `error.message` y `error.details[].message`.
+  - Enums almacenados y transportados en inglés (`UserRole`, `UserStatus`, `SupportedLocale`).
+- **Frontend**:
+  - Cero textos visibles codificados directamente; etiquetas de login, onboarding, navegación del App Shell, configuración de clínica, gestión de personal, roles (`Administrador`/`Admin`, `Veterinario`/`Veterinarian`, `Recepcionista`/`Receptionist`) y errores residen en `packages/frontend/messages/es.json` y `en.json` bajo los namespaces `auth`, `tenant`, `staff`, `navigation` y `common` con paridad estricta de claves.
+  - Sincronizar `LanguageSwitcher` con `vetflow_locale` y, cuando el usuario esté autenticado, persistir su preferencia mediante `PATCH /api/v1/auth/me`.
+
+---
+
+## 7. Lista de Historias de Usuario
+
+| ID | Título | Prioridad | Dependencias | Archivo |
+| :--- | :--- | :--- | :--- | :--- |
+| `US-001` | Alta inicial de clínica (`Tenant`) y configuración operativa | `high` | `none` | [`US-001-clinic-onboarding-and-configuration.md`](./user-stories/US-001-clinic-onboarding-and-configuration.md) |
+| `US-002` | Inicio de sesión JWT, refresco de token y cierre de sesión | `high` | `US-001` | [`US-002-auth-login-refresh-and-logout.md`](./user-stories/US-002-auth-login-refresh-and-logout.md) |
+| `US-003` | Consulta de sesión actual (`/me`) y preferencia de idioma | `high` | `US-002` | [`US-003-current-session-profile-and-locale.md`](./user-stories/US-003-current-session-profile-and-locale.md) |
+| `US-004` | Gestión de personal, roles RBAC y protección del último administrador | `high` | `US-002` | [`US-004-staff-management-and-rbac.md`](./user-stories/US-004-staff-management-and-rbac.md) |
+| `US-005` | App Shell autenticado, navegación por rol y protección de rutas | `high` | `US-002`, `US-003` | [`US-005-authenticated-app-shell-and-route-guards.md`](./user-stories/US-005-authenticated-app-shell-and-route-guards.md) |
+
+---
+
+## 8. Preguntas Abiertas (`OPEN_QUESTION`)
+
+> [!IMPORTANT]
+> Las siguientes decisiones requieren confirmación humana antes de pasar este PRD a estado `ready` e iniciar la implementación.
+
+1. **`OPEN_QUESTION-01` (Registro público self-service de clínica vs. provisión controlada `FR-00.1`)**:
+   - **Contexto**: `FR-00.1` contempla registrar una clínica (`Tenant`) con su `ADMIN` inicial y el intake `000` pide aclarar si el registro público está habilitado.
+   - **Pregunta**: ¿`POST /api/v1/tenants/register` debe estar habilitado como registro público self-service (`/register` en UI) para cualquier clínica nueva, o debe protegerse mediante invitación/token de provisión o usarse solo como bootstrap/seed inicial?
+
+2. **`OPEN_QUESTION-02` (Alcance de unicidad de `User.email`: global vs. por tenant `FR-00.2` / `FR-00.3`)**:
+   - **Contexto**: El flujo estándar de login (`POST /api/v1/auth/login`) recibe `email` y `password` sin requerir un identificador previo de clínica.
+   - **Pregunta**: ¿Confirmamos que `User.email` será único **globalmente** en toda la plataforma (impidiendo usar el mismo email en dos clínicas, `409 EMAIL_ALREADY_EXISTS`), o una misma persona puede pertenecer a múltiples clínicas (lo cual requeriría especificar `tenantSlug`/`tenantId` en el login)?
+
+3. **`OPEN_QUESTION-03` (Estrategia de almacenamiento de sesión en Frontend y expiración JWT `FR-00.2`)**:
+   - **Contexto**: `specs/technical-requirements.md` define Access Token de corta duración + Refresh Token en JWT y Next.js App Router como frontend.
+   - **Pregunta**: ¿Los tokens se gestionarán mediante cookies `HttpOnly` (vía Route Handlers / Server Actions en Next.js) o mediante header `Authorization: Bearer` en memoria + almacenamiento seguro de refresh token? Confirmar también TTL propuestos (`15 minutos` Access Token, `7 días` Refresh Token) y algoritmo de hash (`argon2id` vs. `bcrypt`).
+
+4. **`OPEN_QUESTION-04` (Alcance de lectura de `/api/v1/users` para `VET` y `RECEPTIONIST` `FR-00.3`)**:
+   - **Contexto**: `MOD-02` y `MOD-03` necesitan consultar veterinarios activos (`?role=VET&status=ACTIVE`), mientras la administración completa de personal corresponde a `ADMIN`.
+   - **Pregunta**: ¿Confirmamos que `VET` y `RECEPTIONIST` pueden consultar `GET /api/v1/users` (p. ej. devolviendo proyección segura sin datos administrativos sensibles) para poblar selectores de veterinarios, o prefieren que `GET /api/v1/users` sea solo de `ADMIN` creando un endpoint separado de solo lectura `/api/v1/staff/veterinarians`?
+
+5. **`OPEN_QUESTION-05` (Política mínima de contraseñas y cambio de contraseña propia)**:
+   - **Contexto**: `FR-00.2` y `FR-00.3` requieren contraseñas hasheadas al registrar clínica o crear personal.
+   - **Pregunta**: ¿Es suficiente exigir mínimo `8` caracteres (máx. `128`) o se exigen reglas adicionales (mayúscula, número, símbolo)? ¿Debe incluirse un endpoint para que el usuario cambie su propia contraseña (`PATCH /api/v1/auth/me/password`) dentro de `MOD-00` o queda para una iteración posterior?
+
+6. **`OPEN_QUESTION-06` (Reactivación de cuentas desactivadas `FR-00.3`)**:
+   - **Contexto**: `FR-00.3` menciona desactivar/reactivar cuentas de personal (`BR-02` soft deactivation).
+   - **Pregunta**: Confirmar que `DELETE /api/v1/users/{userId}` desactiva lógicamente al usuario (`status = INACTIVE`, `deletedAt = now()`, revocando sus `RefreshToken` vigentes) y que un `ADMIN` puede reactivarlo mediante `PATCH /api/v1/users/{userId}` (`status: 'ACTIVE'`, limpiando `deletedAt`) sin crear un registro duplicado.
