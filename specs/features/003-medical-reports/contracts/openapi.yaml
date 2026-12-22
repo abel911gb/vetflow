@@ -1,0 +1,987 @@
+openapi: 3.1.0
+info:
+  title: VetFlow — Medical Records & Clinical Reports API (MOD-03)
+  version: 0.1.0
+  description: >
+    Draft OpenAPI 3.1 contract for VetFlow Module 03 (Medical Records & Clinical Reports).
+    All endpoints enforce multi-tenant isolation via JWT session context (tenantId is never accepted in payloads),
+    enforce strict clinical immutability once a medical record is SIGNED (allowing only timestamped, authored addendums),
+    provide a chronological pet clinical timeline, and localize error messages according to Accept-Language ('es' | 'en', default 'es').
+servers:
+  - url: /api/v1
+    description: VetFlow REST API v1
+
+security:
+  - BearerAuth: []
+
+tags:
+  - name: MedicalRecords
+    description: Draft clinical visit records, reading, signing, and immutability enforcement (US-001, US-002, US-003)
+  - name: Addendums
+    description: Timestamped, authored addendums appended to SIGNED medical records (US-004)
+  - name: ClinicalTimeline
+    description: Chronological clinical timeline per pet (US-005)
+
+paths:
+  /medical-records:
+    get:
+      tags: [MedicalRecords]
+      operationId: listMedicalRecords
+      summary: List paginated medical records for the authenticated clinic
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguageHeader'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - name: petId
+          in: query
+          required: false
+          description: Filter medical records by pet ID within the clinic.
+          schema:
+            type: string
+            format: uuid
+        - name: appointmentId
+          in: query
+          required: false
+          description: Filter medical records linked to a specific appointment within the clinic.
+          schema:
+            type: string
+            format: uuid
+        - name: veterinarianId
+          in: query
+          required: false
+          description: Filter medical records authored by a specific veterinarian within the clinic.
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          required: false
+          description: Filter medical records by lifecycle status (DRAFT or SIGNED).
+          schema:
+            $ref: '#/components/schemas/MedicalRecordStatus'
+        - name: recordType
+          in: query
+          required: false
+          description: Filter medical records by clinical visit type.
+          schema:
+            $ref: '#/components/schemas/MedicalRecordType'
+        - name: from
+          in: query
+          required: false
+          description: Filter records with visitDate >= from (ISO-8601 UTC date-time).
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          description: Filter records with visitDate <= to (ISO-8601 UTC date-time).
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: Paginated list of medical records ordered by visitDate descending
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMedicalRecordsResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    post:
+      tags: [MedicalRecords]
+      operationId: createMedicalRecord
+      summary: Create a new DRAFT medical record linked to a pet and optionally an appointment
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguageHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMedicalRecordRequest'
+      responses:
+        '201':
+          description: Draft medical record created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MedicalRecordDetailResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/AppointmentMismatchError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /medical-records/{recordId}:
+    parameters:
+      - $ref: '#/components/parameters/AcceptLanguageHeader'
+      - $ref: '#/components/parameters/RecordIdPath'
+    get:
+      tags: [MedicalRecords]
+      operationId: getMedicalRecordById
+      summary: Get full medical record details including diagnoses, treatments, and addendums
+      responses:
+        '200':
+          description: Medical record retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MedicalRecordDetailResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    patch:
+      tags: [MedicalRecords]
+      operationId: updateDraftMedicalRecord
+      summary: Update a DRAFT medical record (rejected with 409 MEDICAL_RECORD_IMMUTABLE once SIGNED)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMedicalRecordRequest'
+      responses:
+        '200':
+          description: Draft medical record updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MedicalRecordDetailResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ClinicalConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    delete:
+      tags: [MedicalRecords]
+      operationId: deleteDraftMedicalRecord
+      summary: Discard a DRAFT medical record (rejected with 409 MEDICAL_RECORD_IMMUTABLE once SIGNED)
+      responses:
+        '204':
+          description: Draft medical record discarded successfully
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ImmutabilityError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /medical-records/{recordId}/sign:
+    parameters:
+      - $ref: '#/components/parameters/AcceptLanguageHeader'
+      - $ref: '#/components/parameters/RecordIdPath'
+    post:
+      tags: [MedicalRecords]
+      operationId: signMedicalRecord
+      summary: Finalize and lock a DRAFT medical record as SIGNED (irreversible)
+      responses:
+        '200':
+          description: Medical record finalized and signed successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MedicalRecordDetailResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ImmutabilityError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /medical-records/{recordId}/addendums:
+    parameters:
+      - $ref: '#/components/parameters/AcceptLanguageHeader'
+      - $ref: '#/components/parameters/RecordIdPath'
+    get:
+      tags: [Addendums]
+      operationId: listMedicalRecordAddendums
+      summary: List paginated immutable addendums for a medical record
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+      responses:
+        '200':
+          description: Paginated list of addendums ordered chronologically
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedAddendumsResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    post:
+      tags: [Addendums]
+      operationId: createMedicalRecordAddendum
+      summary: Append a timestamped, authored addendum to a SIGNED medical record
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAddendumRequest'
+      responses:
+        '201':
+          description: Addendum appended successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AddendumResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/AddendumConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /pets/{petId}/medical-timeline:
+    parameters:
+      - $ref: '#/components/parameters/AcceptLanguageHeader'
+      - $ref: '#/components/parameters/PetIdPath'
+    get:
+      tags: [ClinicalTimeline]
+      operationId: getPetMedicalTimeline
+      summary: Get paginated chronological clinical timeline (visits, vaccinations, treatments, addendums) for a pet
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - name: recordType
+          in: query
+          required: false
+          description: Optional filter by visit/record type (e.g., VACCINATION).
+          schema:
+            $ref: '#/components/schemas/MedicalRecordType'
+        - name: status
+          in: query
+          required: false
+          description: Optional filter by medical record status (DRAFT or SIGNED).
+          schema:
+            $ref: '#/components/schemas/MedicalRecordStatus'
+      responses:
+        '200':
+          description: Paginated chronological pet clinical timeline
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedTimelineResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT access token carrying userId, tenantId, role, and locale.
+
+  parameters:
+    AcceptLanguageHeader:
+      name: Accept-Language
+      in: header
+      required: false
+      description: Preferred response language for localized error messages ('es' or 'en'). Defaults to 'es'.
+      schema:
+        type: string
+        enum: [es, en]
+        default: es
+    PageQuery:
+      name: page
+      in: query
+      required: false
+      description: 1-based page number.
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    LimitQuery:
+      name: limit
+      in: query
+      required: false
+      description: Number of items per page (max 100).
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    RecordIdPath:
+      name: recordId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    PetIdPath:
+      name: petId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  schemas:
+    PetSpecies:
+      type: string
+      enum: [DOG, CAT, BIRD, RABBIT, RODENT, REPTILE, OTHER]
+
+    PetSex:
+      type: string
+      enum: [MALE, FEMALE, UNKNOWN]
+
+    PetStatus:
+      type: string
+      enum: [ACTIVE, DECEASED, INACTIVE]
+
+    AppointmentStatus:
+      type: string
+      enum: [SCHEDULED, CONFIRMED, IN_PROGRESS, COMPLETED, CANCELLED, NO_SHOW]
+
+    MedicalRecordType:
+      type: string
+      enum: [CONSULTATION, VACCINATION, SURGERY, FOLLOW_UP, EMERGENCY, OTHER]
+
+    MedicalRecordStatus:
+      type: string
+      enum: [DRAFT, SIGNED]
+
+    TreatmentCategory:
+      type: string
+      enum: [MEDICATION, VACCINATION, PROCEDURE, DIET, OTHER]
+
+    PetSummary:
+      type: object
+      required: [id, name, species, sex, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        species:
+          $ref: '#/components/schemas/PetSpecies'
+        breed:
+          type: ['string', 'null']
+        sex:
+          $ref: '#/components/schemas/PetSex'
+        microchipNumber:
+          type: ['string', 'null']
+        status:
+          $ref: '#/components/schemas/PetStatus'
+
+    VeterinarianSummary:
+      type: object
+      required: [id, firstName, lastName]
+      properties:
+        id:
+          type: string
+          format: uuid
+        firstName:
+          type: string
+        lastName:
+          type: string
+
+    AppointmentSummary:
+      type: object
+      required: [id, startAt, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        startAt:
+          type: string
+          format: date-time
+        status:
+          $ref: '#/components/schemas/AppointmentStatus'
+
+    Diagnosis:
+      type: object
+      required: [id, description, isPrimary]
+      properties:
+        id:
+          type: string
+          format: uuid
+        description:
+          type: string
+          minLength: 1
+          maxLength: 500
+        code:
+          type: ['string', 'null']
+          maxLength: 50
+        isPrimary:
+          type: boolean
+
+    DiagnosisInput:
+      type: object
+      required: [description]
+      additionalProperties: false
+      properties:
+        description:
+          type: string
+          minLength: 1
+          maxLength: 500
+        code:
+          type: ['string', 'null']
+          maxLength: 50
+        isPrimary:
+          type: boolean
+          default: false
+
+    Treatment:
+      type: object
+      required: [id, category, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        category:
+          $ref: '#/components/schemas/TreatmentCategory'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        dosage:
+          type: ['string', 'null']
+          maxLength: 150
+        frequency:
+          type: ['string', 'null']
+          maxLength: 150
+        durationDays:
+          type: ['integer', 'null']
+          minimum: 1
+        notes:
+          type: ['string', 'null']
+          maxLength: 500
+
+    TreatmentInput:
+      type: object
+      required: [category, name]
+      additionalProperties: false
+      properties:
+        category:
+          $ref: '#/components/schemas/TreatmentCategory'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        dosage:
+          type: ['string', 'null']
+          maxLength: 150
+        frequency:
+          type: ['string', 'null']
+          maxLength: 150
+        durationDays:
+          type: ['integer', 'null']
+          minimum: 1
+        notes:
+          type: ['string', 'null']
+          maxLength: 500
+
+    Addendum:
+      type: object
+      required: [id, tenantId, medicalRecordId, content, createdBy, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        medicalRecordId:
+          type: string
+          format: uuid
+        content:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        createdBy:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+
+    CreateAddendumRequest:
+      type: object
+      required: [content]
+      additionalProperties: false
+      properties:
+        content:
+          type: string
+          minLength: 1
+          maxLength: 4000
+
+    MedicalRecord:
+      type: object
+      required:
+        - id
+        - tenantId
+        - petId
+        - veterinarianId
+        - visitDate
+        - recordType
+        - status
+        - anamnesis
+        - diagnoses
+        - treatments
+        - createdBy
+        - updatedBy
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        petId:
+          type: string
+          format: uuid
+        appointmentId:
+          type: ['string', 'null']
+          format: uuid
+        veterinarianId:
+          type: string
+          format: uuid
+        visitDate:
+          type: string
+          format: date-time
+        recordType:
+          $ref: '#/components/schemas/MedicalRecordType'
+        status:
+          $ref: '#/components/schemas/MedicalRecordStatus'
+        anamnesis:
+          type: string
+          minLength: 1
+          maxLength: 5000
+        weightKg:
+          type: ['number', 'null']
+          exclusiveMinimum: 0
+        temperatureC:
+          type: ['number', 'null']
+          minimum: 25
+          maximum: 46
+        diagnoses:
+          type: array
+          items:
+            $ref: '#/components/schemas/Diagnosis'
+        treatments:
+          type: array
+          items:
+            $ref: '#/components/schemas/Treatment'
+        internalNotes:
+          type: ['string', 'null']
+          maxLength: 3000
+        signedBy:
+          type: ['string', 'null']
+          format: uuid
+        signedAt:
+          type: ['string', 'null']
+          format: date-time
+        createdBy:
+          type: string
+          format: uuid
+        updatedBy:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    MedicalRecordDetail:
+      allOf:
+        - $ref: '#/components/schemas/MedicalRecord'
+        - type: object
+          required: [pet, veterinarian, addendums]
+          properties:
+            pet:
+              $ref: '#/components/schemas/PetSummary'
+            veterinarian:
+              $ref: '#/components/schemas/VeterinarianSummary'
+            appointment:
+              oneOf:
+                - $ref: '#/components/schemas/AppointmentSummary'
+                - type: 'null'
+            addendums:
+              type: array
+              items:
+                $ref: '#/components/schemas/Addendum'
+
+    TimelineEntry:
+      allOf:
+        - $ref: '#/components/schemas/MedicalRecord'
+        - type: object
+          required: [veterinarian, addendumCount, addendums]
+          properties:
+            veterinarian:
+              $ref: '#/components/schemas/VeterinarianSummary'
+            appointment:
+              oneOf:
+                - $ref: '#/components/schemas/AppointmentSummary'
+                - type: 'null'
+            addendumCount:
+              type: integer
+              minimum: 0
+            addendums:
+              type: array
+              items:
+                $ref: '#/components/schemas/Addendum'
+
+    CreateMedicalRecordRequest:
+      type: object
+      required: [petId, anamnesis]
+      additionalProperties: false
+      properties:
+        petId:
+          type: string
+          format: uuid
+        appointmentId:
+          type: ['string', 'null']
+          format: uuid
+        visitDate:
+          type: string
+          format: date-time
+        recordType:
+          $ref: '#/components/schemas/MedicalRecordType'
+        anamnesis:
+          type: string
+          minLength: 1
+          maxLength: 5000
+        weightKg:
+          type: ['number', 'null']
+          exclusiveMinimum: 0
+        temperatureC:
+          type: ['number', 'null']
+          minimum: 25
+          maximum: 46
+        diagnoses:
+          type: array
+          items:
+            $ref: '#/components/schemas/DiagnosisInput'
+        treatments:
+          type: array
+          items:
+            $ref: '#/components/schemas/TreatmentInput'
+        internalNotes:
+          type: ['string', 'null']
+          maxLength: 3000
+
+    UpdateMedicalRecordRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        appointmentId:
+          type: ['string', 'null']
+          format: uuid
+        visitDate:
+          type: string
+          format: date-time
+        recordType:
+          $ref: '#/components/schemas/MedicalRecordType'
+        anamnesis:
+          type: string
+          minLength: 1
+          maxLength: 5000
+        weightKg:
+          type: ['number', 'null']
+          exclusiveMinimum: 0
+        temperatureC:
+          type: ['number', 'null']
+          minimum: 25
+          maximum: 46
+        diagnoses:
+          type: array
+          items:
+            $ref: '#/components/schemas/DiagnosisInput'
+        treatments:
+          type: array
+          items:
+            $ref: '#/components/schemas/TreatmentInput'
+        internalNotes:
+          type: ['string', 'null']
+          maxLength: 3000
+
+    MedicalRecordDetailResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/MedicalRecordDetail'
+
+    AddendumResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Addendum'
+
+    PaginationMeta:
+      type: object
+      required: [page, limit, total, totalPages]
+      properties:
+        page:
+          type: integer
+          minimum: 1
+        limit:
+          type: integer
+          minimum: 1
+        total:
+          type: integer
+          minimum: 0
+        totalPages:
+          type: integer
+          minimum: 0
+
+    PaginatedMedicalRecordsResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/MedicalRecordDetail'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    PaginatedAddendumsResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Addendum'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    PaginatedTimelineResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/TimelineEntry'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    ApiErrorDetail:
+      type: object
+      required: [message]
+      properties:
+        field:
+          type: string
+        message:
+          type: string
+        code:
+          type: string
+
+    ApiErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, details]
+          properties:
+            code:
+              type: string
+              description: >
+                Stable English SCREAMING_SNAKE_CASE error code (e.g., VALIDATION_ERROR, UNAUTHORIZED,
+                FORBIDDEN, MEDICAL_RECORD_NOT_FOUND, PET_NOT_FOUND, APPOINTMENT_NOT_FOUND,
+                APPOINTMENT_PET_MISMATCH, MEDICAL_RECORD_IMMUTABLE, MEDICAL_RECORD_NOT_SIGNED).
+            message:
+              type: string
+              description: Localized human-readable error message matching Accept-Language.
+            details:
+              type: array
+              items:
+                $ref: '#/components/schemas/ApiErrorDetail'
+
+  responses:
+    ValidationError:
+      description: Request validation failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: VALIDATION_ERROR
+              message: Los datos proporcionados no son válidos.
+              details:
+                - field: temperatureC
+                  message: La temperatura corporal debe estar entre 25 y 46 °C.
+                  code: OUT_OF_RANGE
+    UnauthorizedError:
+      description: Missing or invalid authentication token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: UNAUTHORIZED
+              message: Se requiere autenticación válida.
+              details: []
+    ForbiddenError:
+      description: Authenticated user lacks required role (e.g., RECEPTIONIST attempting clinical write/sign)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: FORBIDDEN
+              message: No tienes permisos para crear, modificar o firmar registros clínicos.
+              details: []
+    NotFoundError:
+      description: Medical record, pet, or appointment not found in the authenticated tenant
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: MEDICAL_RECORD_NOT_FOUND
+              message: No se encontró la historia clínica solicitada.
+              details: []
+    AppointmentMismatchError:
+      description: Linked appointment does not belong to the specified pet
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: APPOINTMENT_PET_MISMATCH
+              message: La cita indicada no corresponde a la mascota seleccionada.
+              details:
+                - field: appointmentId
+                  message: La cita pertenece a otra mascota.
+                  code: APPOINTMENT_PET_MISMATCH
+    ImmutabilityError:
+      description: Medical record is already SIGNED and cannot be modified, deleted, or signed again
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: MEDICAL_RECORD_IMMUTABLE
+              message: Una historia clínica firmada es inmutable y no puede modificarse ni eliminarse; añada un anexo.
+              details: []
+    ClinicalConflictError:
+      description: Either the medical record is immutable (SIGNED) or the linked appointment does not belong to the pet
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          examples:
+            immutable:
+              summary: Record is already SIGNED
+              value:
+                error:
+                  code: MEDICAL_RECORD_IMMUTABLE
+                  message: Una historia clínica firmada es inmutable y no puede modificarse ni eliminarse; añada un anexo.
+                  details: []
+            appointmentMismatch:
+              summary: Appointment belongs to a different pet
+              value:
+                error:
+                  code: APPOINTMENT_PET_MISMATCH
+                  message: La cita indicada no corresponde a la mascota seleccionada.
+                  details:
+                    - field: appointmentId
+                      message: La cita pertenece a otra mascota.
+                      code: APPOINTMENT_PET_MISMATCH
+    AddendumConflictError:
+      description: Addendums can only be appended to SIGNED medical records
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: MEDICAL_RECORD_NOT_SIGNED
+              message: Solo se pueden añadir anexos a una historia clínica firmada (SIGNED); edite el borrador directamente.
+              details: []
+    InternalError:
+      description: Unexpected server error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: INTERNAL_ERROR
+              message: Ocurrió un error interno del servidor.
+              details: []
