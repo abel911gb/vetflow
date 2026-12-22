@@ -16,6 +16,12 @@
 
 ## 3. Modules & Functional Requirements
 
+### Module 0: Auth, Tenants, Staff & Clinic Configuration (`MOD-00`) — **Foundation / MVP Prerequisite**
+- **FR-00.1 Clinic Onboarding & Configuration (`Tenant`)**: Register a clinic (`Tenant`) with an initial `ADMIN` user, and allow `ADMIN` to read and update clinic settings (`name`, `defaultLocale`: `es` | `en`, `currency`, `timezone`, `defaultTaxRatePct`).
+- **FR-00.2 Authentication & Session Lifecycle (`Auth`)**: Authenticate staff with credentials to issue a short-lived JWT Access Token and Refresh Token carrying `userId`, `tenantId`, `role`, and `locale`, plus token refresh, logout/session revocation, and current session profile (`/me`) with runtime locale preference updates.
+- **FR-00.3 Staff & Role Management (`User`)**: `ADMIN` can create, list (paginated and filterable by `role` and active status), update profile/role (`ADMIN`, `VET`, `RECEPTIONIST`), and deactivate/reactivate staff users within the same tenant, protecting against deactivating or demoting the last active `ADMIN`. Authorized staff can query active staff (e.g., `VET`) for clinical/appointment assignment.
+- **FR-00.4 Authenticated App Shell & Route Protection**: Provide bilingual (`es` / `en`) login/onboarding views, authenticated navigation shell across VetFlow modules, role-aware navigation/guards, and transparent session refresh / `401` redirect handling.
+
 ### Module 1: Owners & Pets (`MOD-01`) — **MVP Priority**
 - **FR-01.1 Owner Management (`Owner`)**: Create, search, list (paginated), update, and soft-delete owners with first name, last name, phone, email, national ID, address, and preferred language (`es` | `en`).
 - **FR-01.2 Pet Management (`Pet`)**: An owner may have one or multiple pets. Track name, species, breed, sex, estimated birth date, weight, color, microchip number (unique per tenant when provided), and status (`ACTIVE`, `DECEASED`, `INACTIVE`).
