@@ -1,0 +1,924 @@
+openapi: 3.1.0
+info:
+  title: VetFlow — Owners & Pets API (MOD-01)
+  version: 0.1.0
+  description: >
+    Draft OpenAPI 3.1 contract for VetFlow Module 01 (Owners & Pets Management).
+    All endpoints enforce multi-tenant isolation via JWT session context (tenantId is never accepted in payloads)
+    and localize error messages according to the Accept-Language header ('es' | 'en', default 'es').
+servers:
+  - url: /api/v1
+    description: VetFlow REST API v1
+
+security:
+  - BearerAuth: []
+
+tags:
+  - name: Owners
+    description: Pet owner management (US-001, US-002, US-003)
+  - name: Pets
+    description: Pet management linked to active owners (US-004, US-005)
+  - name: Search
+    description: Unified search across owners and pets (US-006)
+
+paths:
+  /owners:
+    get:
+      tags: [Owners]
+      operationId: listOwners
+      summary: List paginated active owners for the authenticated clinic
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguageHeader'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - name: q
+          in: query
+          required: false
+          description: Optional filter matching owner name, phone, email, or national ID.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+      responses:
+        '200':
+          description: Paginated list of active owners
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedOwnersResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    post:
+      tags: [Owners]
+      operationId: createOwner
+      summary: Create a new pet owner in the authenticated clinic
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguageHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateOwnerRequest'
+      responses:
+        '201':
+          description: Owner created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /owners/{ownerId}:
+    parameters:
+      - $ref: '#/components/parameters/AcceptLanguageHeader'
+      - $ref: '#/components/parameters/OwnerIdPath'
+    get:
+      tags: [Owners]
+      operationId: getOwnerById
+      summary: Get an active owner profile by ID including linked pets summary
+      responses:
+        '200':
+          description: Owner details retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerDetailResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    patch:
+      tags: [Owners]
+      operationId: updateOwner
+      summary: Partially update an active owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateOwnerRequest'
+      responses:
+        '200':
+          description: Owner updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    delete:
+      tags: [Owners]
+      operationId: softDeleteOwner
+      summary: Soft-delete an owner (sets deletedAt without physical deletion)
+      responses:
+        '204':
+          description: Owner soft-deleted successfully
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /pets:
+    get:
+      tags: [Pets]
+      operationId: listPets
+      summary: List paginated non-deleted pets for the authenticated clinic
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguageHeader'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - name: ownerId
+          in: query
+          required: false
+          description: Filter pets belonging to a specific owner within the clinic.
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          required: false
+          description: Filter pets by status.
+          schema:
+            $ref: '#/components/schemas/PetStatus'
+        - name: q
+          in: query
+          required: false
+          description: Optional filter matching pet name or microchip number.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+      responses:
+        '200':
+          description: Paginated list of pets
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedPetsResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    post:
+      tags: [Pets]
+      operationId: createPet
+      summary: Register a new pet linked to an active owner in the authenticated clinic
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguageHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePetRequest'
+      responses:
+        '201':
+          description: Pet created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PetResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /pets/{petId}:
+    parameters:
+      - $ref: '#/components/parameters/AcceptLanguageHeader'
+      - $ref: '#/components/parameters/PetIdPath'
+    get:
+      tags: [Pets]
+      operationId: getPetById
+      summary: Get a non-deleted pet by ID
+      responses:
+        '200':
+          description: Pet retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PetDetailResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    patch:
+      tags: [Pets]
+      operationId: updatePet
+      summary: Partially update a non-deleted pet
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdatePetRequest'
+      responses:
+        '200':
+          description: Pet updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PetResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    delete:
+      tags: [Pets]
+      operationId: softDeletePet
+      summary: Soft-delete a pet (sets deletedAt without physical deletion)
+      responses:
+        '204':
+          description: Pet soft-deleted successfully
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /search:
+    get:
+      tags: [Search]
+      operationId: unifiedSearch
+      summary: Unified paginated search across pet name, microchip, owner full name, and phone
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguageHeader'
+        - name: q
+          in: query
+          required: true
+          description: Search query string (minimum 2 characters).
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 100
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+      responses:
+        '200':
+          description: Paginated unified search results
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedSearchResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT access token carrying userId, tenantId, role, and locale.
+
+  parameters:
+    AcceptLanguageHeader:
+      name: Accept-Language
+      in: header
+      required: false
+      description: Preferred response language for localized error messages ('es' or 'en'). Defaults to 'es'.
+      schema:
+        type: string
+        enum: [es, en]
+        default: es
+    PageQuery:
+      name: page
+      in: query
+      required: false
+      description: 1-based page number.
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    LimitQuery:
+      name: limit
+      in: query
+      required: false
+      description: Number of items per page (max 100).
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    OwnerIdPath:
+      name: ownerId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    PetIdPath:
+      name: petId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  schemas:
+    SupportedLocale:
+      type: string
+      enum: [es, en]
+
+    PetSpecies:
+      type: string
+      enum: [DOG, CAT, BIRD, RABBIT, RODENT, REPTILE, OTHER]
+
+    PetSex:
+      type: string
+      enum: [MALE, FEMALE, UNKNOWN]
+
+    PetStatus:
+      type: string
+      enum: [ACTIVE, DECEASED, INACTIVE]
+
+    Owner:
+      type: object
+      required:
+        - id
+        - tenantId
+        - firstName
+        - lastName
+        - phone
+        - preferredLocale
+        - createdBy
+        - updatedBy
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        firstName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        lastName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        phone:
+          type: string
+          minLength: 1
+          maxLength: 30
+        email:
+          type: ['string', 'null']
+          format: email
+          maxLength: 255
+        nationalId:
+          type: ['string', 'null']
+          maxLength: 50
+        address:
+          type: ['string', 'null']
+          maxLength: 500
+        preferredLocale:
+          $ref: '#/components/schemas/SupportedLocale'
+        createdBy:
+          type: string
+          format: uuid
+        updatedBy:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        deletedAt:
+          type: ['string', 'null']
+          format: date-time
+
+    OwnerDetail:
+      allOf:
+        - $ref: '#/components/schemas/Owner'
+        - type: object
+          required: [pets]
+          properties:
+            pets:
+              type: array
+              items:
+                $ref: '#/components/schemas/PetSummary'
+
+    CreateOwnerRequest:
+      type: object
+      required: [firstName, lastName, phone]
+      additionalProperties: false
+      properties:
+        firstName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        lastName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        phone:
+          type: string
+          minLength: 1
+          maxLength: 30
+        email:
+          type: ['string', 'null']
+          format: email
+          maxLength: 255
+        nationalId:
+          type: ['string', 'null']
+          maxLength: 50
+        address:
+          type: ['string', 'null']
+          maxLength: 500
+        preferredLocale:
+          $ref: '#/components/schemas/SupportedLocale'
+
+    UpdateOwnerRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        firstName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        lastName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        phone:
+          type: string
+          minLength: 1
+          maxLength: 30
+        email:
+          type: ['string', 'null']
+          format: email
+          maxLength: 255
+        nationalId:
+          type: ['string', 'null']
+          maxLength: 50
+        address:
+          type: ['string', 'null']
+          maxLength: 500
+        preferredLocale:
+          $ref: '#/components/schemas/SupportedLocale'
+
+    PetSummary:
+      type: object
+      required: [id, name, species, sex, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        species:
+          $ref: '#/components/schemas/PetSpecies'
+        breed:
+          type: ['string', 'null']
+        sex:
+          $ref: '#/components/schemas/PetSex'
+        microchipNumber:
+          type: ['string', 'null']
+        status:
+          $ref: '#/components/schemas/PetStatus'
+
+    OwnerSummary:
+      type: object
+      required: [id, firstName, lastName, phone, preferredLocale]
+      properties:
+        id:
+          type: string
+          format: uuid
+        firstName:
+          type: string
+        lastName:
+          type: string
+        phone:
+          type: string
+        preferredLocale:
+          $ref: '#/components/schemas/SupportedLocale'
+
+    Pet:
+      type: object
+      required:
+        - id
+        - tenantId
+        - ownerId
+        - name
+        - species
+        - sex
+        - status
+        - createdBy
+        - updatedBy
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        ownerId:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        species:
+          $ref: '#/components/schemas/PetSpecies'
+        breed:
+          type: ['string', 'null']
+          maxLength: 100
+        sex:
+          $ref: '#/components/schemas/PetSex'
+        estimatedBirthDate:
+          type: ['string', 'null']
+          format: date
+        weightKg:
+          type: ['number', 'null']
+          exclusiveMinimum: 0
+        color:
+          type: ['string', 'null']
+          maxLength: 100
+        microchipNumber:
+          type: ['string', 'null']
+          maxLength: 64
+        status:
+          $ref: '#/components/schemas/PetStatus'
+        createdBy:
+          type: string
+          format: uuid
+        updatedBy:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        deletedAt:
+          type: ['string', 'null']
+          format: date-time
+
+    PetDetail:
+      allOf:
+        - $ref: '#/components/schemas/Pet'
+        - type: object
+          required: [owner]
+          properties:
+            owner:
+              $ref: '#/components/schemas/OwnerSummary'
+
+    CreatePetRequest:
+      type: object
+      required: [ownerId, name, species]
+      additionalProperties: false
+      properties:
+        ownerId:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        species:
+          $ref: '#/components/schemas/PetSpecies'
+        breed:
+          type: ['string', 'null']
+          maxLength: 100
+        sex:
+          $ref: '#/components/schemas/PetSex'
+        estimatedBirthDate:
+          type: ['string', 'null']
+          format: date
+        weightKg:
+          type: ['number', 'null']
+          exclusiveMinimum: 0
+        color:
+          type: ['string', 'null']
+          maxLength: 100
+        microchipNumber:
+          type: ['string', 'null']
+          maxLength: 64
+        status:
+          $ref: '#/components/schemas/PetStatus'
+
+    UpdatePetRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        ownerId:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        species:
+          $ref: '#/components/schemas/PetSpecies'
+        breed:
+          type: ['string', 'null']
+          maxLength: 100
+        sex:
+          $ref: '#/components/schemas/PetSex'
+        estimatedBirthDate:
+          type: ['string', 'null']
+          format: date
+        weightKg:
+          type: ['number', 'null']
+          exclusiveMinimum: 0
+        color:
+          type: ['string', 'null']
+          maxLength: 100
+        microchipNumber:
+          type: ['string', 'null']
+          maxLength: 64
+        status:
+          $ref: '#/components/schemas/PetStatus'
+
+    SearchResultItem:
+      oneOf:
+        - type: object
+          required: [entityType, owner]
+          properties:
+            entityType:
+              type: string
+              const: OWNER
+            owner:
+              $ref: '#/components/schemas/OwnerSummary'
+        - type: object
+          required: [entityType, pet, owner]
+          properties:
+            entityType:
+              type: string
+              const: PET
+            pet:
+              $ref: '#/components/schemas/PetSummary'
+            owner:
+              $ref: '#/components/schemas/OwnerSummary'
+
+    OwnerResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Owner'
+
+    OwnerDetailResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/OwnerDetail'
+
+    PetResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Pet'
+
+    PetDetailResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/PetDetail'
+
+    PaginationMeta:
+      type: object
+      required: [page, limit, total, totalPages]
+      properties:
+        page:
+          type: integer
+          minimum: 1
+        limit:
+          type: integer
+          minimum: 1
+        total:
+          type: integer
+          minimum: 0
+        totalPages:
+          type: integer
+          minimum: 0
+
+    PaginatedOwnersResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Owner'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    PaginatedPetsResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/PetDetail'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    PaginatedSearchResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/SearchResultItem'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    ApiErrorDetail:
+      type: object
+      required: [message]
+      properties:
+        field:
+          type: string
+        message:
+          type: string
+        code:
+          type: string
+
+    ApiErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, details]
+          properties:
+            code:
+              type: string
+              description: Stable English SCREAMING_SNAKE_CASE error code (e.g., VALIDATION_ERROR, OWNER_NOT_FOUND, PET_NOT_FOUND, MICROCHIP_ALREADY_EXISTS, OWNER_HAS_ACTIVE_PETS).
+            message:
+              type: string
+              description: Localized human-readable error message matching Accept-Language.
+            details:
+              type: array
+              items:
+                $ref: '#/components/schemas/ApiErrorDetail'
+
+  responses:
+    ValidationError:
+      description: Request validation failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: VALIDATION_ERROR
+              message: Los datos proporcionados no son válidos.
+              details:
+                - field: phone
+                  message: El teléfono es obligatorio.
+                  code: REQUIRED_FIELD
+    UnauthorizedError:
+      description: Missing or invalid authentication token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: UNAUTHORIZED
+              message: Se requiere autenticación válida.
+              details: []
+    ForbiddenError:
+      description: Authenticated user lacks required role
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: FORBIDDEN
+              message: No tienes permisos para realizar esta acción.
+              details: []
+    NotFoundError:
+      description: Resource not found or belongs to another tenant
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: OWNER_NOT_FOUND
+              message: No se encontró el propietario solicitado.
+              details: []
+    ConflictError:
+      description: Domain conflict (e.g., MICROCHIP_ALREADY_EXISTS or OWNER_HAS_ACTIVE_PETS)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: MICROCHIP_ALREADY_EXISTS
+              message: Ya existe una mascota registrada con ese número de microchip en la clínica.
+              details:
+                - field: microchipNumber
+                  message: El número de microchip ya está en uso.
+                  code: MICROCHIP_ALREADY_EXISTS
+    InternalError:
+      description: Unexpected server error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: INTERNAL_ERROR
+              message: Ocurrió un error interno del servidor.
+              details: []

@@ -15,4 +15,4 @@
 
 | PRD ID | Module | User Stories | Status | Contract | Backend | Frontend | i18n (`en`/`es`) | QA/E2E | PR |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| *(Pending `01-analysis-agent` run on `specs/features/_incoming/001-owners-and-pets.md`)* | MOD-01 | - | `draft` | - | ❌ | ❌ | ❌ | ❌ | - |
+| [001-owners-and-pets](./features/001-owners-and-pets/prd.md) | MOD-01 | [`US-001`..`US-006`](./features/001-owners-and-pets/user-stories/) | `draft` | [`openapi.yaml`](./features/001-owners-and-pets/contracts/openapi.yaml) | ❌ | ❌ | ❌ | ❌ | - |
