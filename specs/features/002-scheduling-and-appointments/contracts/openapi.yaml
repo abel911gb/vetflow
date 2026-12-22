@@ -1,0 +1,773 @@
+openapi: 3.1.0
+info:
+  title: VetFlow — Scheduling & Appointments API (MOD-02)
+  version: 0.1.0
+  description: >
+    Draft OpenAPI 3.1 contract for VetFlow Module 02 (Scheduling & Appointments).
+    All endpoints enforce multi-tenant isolation via JWT session context (tenantId is never accepted in payloads),
+    validate pet-to-owner ownership within the same clinic, prevent veterinarian schedule overlaps,
+    enforce lifecycle state transitions with auditable change history,
+    and localize error messages according to the Accept-Language header ('es' | 'en', default 'es').
+servers:
+  - url: /api/v1
+    description: VetFlow REST API v1
+
+security:
+  - BearerAuth: []
+
+tags:
+  - name: Appointments
+    description: Appointment booking, filtering, rescheduling, lifecycle management, and change history (US-001..US-005)
+
+paths:
+  /appointments:
+    get:
+      tags: [Appointments]
+      operationId: listAppointments
+      summary: List paginated appointments for the authenticated clinic with schedule filters
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguageHeader'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - name: from
+          in: query
+          required: false
+          description: Filter appointments with startAt >= from (ISO-8601 UTC date-time).
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          description: Filter appointments with startAt <= to (ISO-8601 UTC date-time).
+          schema:
+            type: string
+            format: date-time
+        - name: veterinarianId
+          in: query
+          required: false
+          description: Filter appointments assigned to a specific veterinarian within the clinic.
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          required: false
+          description: Filter appointments by lifecycle status.
+          schema:
+            $ref: '#/components/schemas/AppointmentStatus'
+        - name: ownerId
+          in: query
+          required: false
+          description: Filter appointments for a specific owner within the clinic.
+          schema:
+            type: string
+            format: uuid
+        - name: petId
+          in: query
+          required: false
+          description: Filter appointments for a specific pet within the clinic.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Paginated list of appointments ordered chronologically by startAt
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedAppointmentsResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    post:
+      tags: [Appointments]
+      operationId: createAppointment
+      summary: Book a new veterinary appointment with ownership and overlap validation
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguageHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAppointmentRequest'
+      responses:
+        '201':
+          description: Appointment booked successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppointmentDetailResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/AppointmentConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /appointments/{appointmentId}:
+    parameters:
+      - $ref: '#/components/parameters/AcceptLanguageHeader'
+      - $ref: '#/components/parameters/AppointmentIdPath'
+    get:
+      tags: [Appointments]
+      operationId: getAppointmentById
+      summary: Get appointment details by ID including owner, pet, and veterinarian summaries
+      responses:
+        '200':
+          description: Appointment details retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppointmentDetailResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    patch:
+      tags: [Appointments]
+      operationId: updateAppointment
+      summary: Reschedule or update an active appointment (re-validates ownership and overlap)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateAppointmentRequest'
+      responses:
+        '200':
+          description: Appointment updated/rescheduled successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppointmentDetailResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/AppointmentConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /appointments/{appointmentId}/status:
+    parameters:
+      - $ref: '#/components/parameters/AcceptLanguageHeader'
+      - $ref: '#/components/parameters/AppointmentIdPath'
+    patch:
+      tags: [Appointments]
+      operationId: transitionAppointmentStatus
+      summary: Transition appointment lifecycle status (requires cancellationReason when cancelling)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransitionAppointmentStatusRequest'
+      responses:
+        '200':
+          description: Appointment status updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppointmentDetailResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/TransitionConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /appointments/{appointmentId}/history:
+    parameters:
+      - $ref: '#/components/parameters/AcceptLanguageHeader'
+      - $ref: '#/components/parameters/AppointmentIdPath'
+    get:
+      tags: [Appointments]
+      operationId: listAppointmentHistory
+      summary: Get paginated auditable change history for an appointment
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+      responses:
+        '200':
+          description: Paginated appointment change history ordered chronologically
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedAppointmentHistoryResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT access token carrying userId, tenantId, role, and locale.
+
+  parameters:
+    AcceptLanguageHeader:
+      name: Accept-Language
+      in: header
+      required: false
+      description: Preferred response language for localized error messages ('es' or 'en'). Defaults to 'es'.
+      schema:
+        type: string
+        enum: [es, en]
+        default: es
+    PageQuery:
+      name: page
+      in: query
+      required: false
+      description: 1-based page number.
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    LimitQuery:
+      name: limit
+      in: query
+      required: false
+      description: Number of items per page (max 100).
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    AppointmentIdPath:
+      name: appointmentId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  schemas:
+    SupportedLocale:
+      type: string
+      enum: [es, en]
+
+    PetSpecies:
+      type: string
+      enum: [DOG, CAT, BIRD, RABBIT, RODENT, REPTILE, OTHER]
+
+    PetSex:
+      type: string
+      enum: [MALE, FEMALE, UNKNOWN]
+
+    PetStatus:
+      type: string
+      enum: [ACTIVE, DECEASED, INACTIVE]
+
+    AppointmentStatus:
+      type: string
+      enum:
+        - SCHEDULED
+        - CONFIRMED
+        - IN_PROGRESS
+        - COMPLETED
+        - CANCELLED
+        - NO_SHOW
+
+    AppointmentChangeAction:
+      type: string
+      enum:
+        - CREATED
+        - RESCHEDULED
+        - STATUS_CHANGED
+        - CANCELLED
+        - UPDATED
+
+    OwnerSummary:
+      type: object
+      required: [id, firstName, lastName, phone, preferredLocale]
+      properties:
+        id:
+          type: string
+          format: uuid
+        firstName:
+          type: string
+        lastName:
+          type: string
+        phone:
+          type: string
+        preferredLocale:
+          $ref: '#/components/schemas/SupportedLocale'
+
+    PetSummary:
+      type: object
+      required: [id, name, species, sex, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        species:
+          $ref: '#/components/schemas/PetSpecies'
+        breed:
+          type: ['string', 'null']
+        sex:
+          $ref: '#/components/schemas/PetSex'
+        microchipNumber:
+          type: ['string', 'null']
+        status:
+          $ref: '#/components/schemas/PetStatus'
+
+    VeterinarianSummary:
+      type: object
+      required: [id, firstName, lastName]
+      properties:
+        id:
+          type: string
+          format: uuid
+        firstName:
+          type: string
+        lastName:
+          type: string
+
+    Appointment:
+      type: object
+      required:
+        - id
+        - tenantId
+        - ownerId
+        - petId
+        - veterinarianId
+        - startAt
+        - endAt
+        - durationMinutes
+        - reason
+        - status
+        - createdBy
+        - updatedBy
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        ownerId:
+          type: string
+          format: uuid
+        petId:
+          type: string
+          format: uuid
+        veterinarianId:
+          type: string
+          format: uuid
+        startAt:
+          type: string
+          format: date-time
+        endAt:
+          type: string
+          format: date-time
+        durationMinutes:
+          type: integer
+          minimum: 5
+          maximum: 480
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+        notes:
+          type: ['string', 'null']
+          maxLength: 2000
+        status:
+          $ref: '#/components/schemas/AppointmentStatus'
+        cancellationReason:
+          type: ['string', 'null']
+          maxLength: 500
+        createdBy:
+          type: string
+          format: uuid
+        updatedBy:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    AppointmentDetail:
+      allOf:
+        - $ref: '#/components/schemas/Appointment'
+        - type: object
+          required: [owner, pet, veterinarian]
+          properties:
+            owner:
+              $ref: '#/components/schemas/OwnerSummary'
+            pet:
+              $ref: '#/components/schemas/PetSummary'
+            veterinarian:
+              $ref: '#/components/schemas/VeterinarianSummary'
+
+    AppointmentChangeHistoryEntry:
+      type: object
+      required:
+        - id
+        - tenantId
+        - appointmentId
+        - action
+        - changedBy
+        - changedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        appointmentId:
+          type: string
+          format: uuid
+        action:
+          $ref: '#/components/schemas/AppointmentChangeAction'
+        previousStartAt:
+          type: ['string', 'null']
+          format: date-time
+        newStartAt:
+          type: ['string', 'null']
+          format: date-time
+        previousDurationMinutes:
+          type: ['integer', 'null']
+        newDurationMinutes:
+          type: ['integer', 'null']
+        previousVeterinarianId:
+          type: ['string', 'null']
+          format: uuid
+        newVeterinarianId:
+          type: ['string', 'null']
+          format: uuid
+        previousStatus:
+          oneOf:
+            - $ref: '#/components/schemas/AppointmentStatus'
+            - type: 'null'
+        newStatus:
+          oneOf:
+            - $ref: '#/components/schemas/AppointmentStatus'
+            - type: 'null'
+        reason:
+          type: ['string', 'null']
+          maxLength: 500
+        changedBy:
+          type: string
+          format: uuid
+        changedAt:
+          type: string
+          format: date-time
+
+    CreateAppointmentRequest:
+      type: object
+      required: [ownerId, petId, veterinarianId, startAt, durationMinutes, reason]
+      additionalProperties: false
+      properties:
+        ownerId:
+          type: string
+          format: uuid
+        petId:
+          type: string
+          format: uuid
+        veterinarianId:
+          type: string
+          format: uuid
+        startAt:
+          type: string
+          format: date-time
+        durationMinutes:
+          type: integer
+          minimum: 5
+          maximum: 480
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+        notes:
+          type: ['string', 'null']
+          maxLength: 2000
+
+    UpdateAppointmentRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        ownerId:
+          type: string
+          format: uuid
+        petId:
+          type: string
+          format: uuid
+        veterinarianId:
+          type: string
+          format: uuid
+        startAt:
+          type: string
+          format: date-time
+        durationMinutes:
+          type: integer
+          minimum: 5
+          maximum: 480
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+        notes:
+          type: ['string', 'null']
+          maxLength: 2000
+        rescheduleReason:
+          type: ['string', 'null']
+          maxLength: 500
+
+    TransitionAppointmentStatusRequest:
+      type: object
+      required: [status]
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum:
+            - CONFIRMED
+            - IN_PROGRESS
+            - COMPLETED
+            - CANCELLED
+            - NO_SHOW
+        cancellationReason:
+          type: ['string', 'null']
+          minLength: 1
+          maxLength: 500
+          description: Required when status is CANCELLED.
+
+    AppointmentDetailResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/AppointmentDetail'
+
+    PaginationMeta:
+      type: object
+      required: [page, limit, total, totalPages]
+      properties:
+        page:
+          type: integer
+          minimum: 1
+        limit:
+          type: integer
+          minimum: 1
+        total:
+          type: integer
+          minimum: 0
+        totalPages:
+          type: integer
+          minimum: 0
+
+    PaginatedAppointmentsResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AppointmentDetail'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    PaginatedAppointmentHistoryResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AppointmentChangeHistoryEntry'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    ApiErrorDetail:
+      type: object
+      required: [message]
+      properties:
+        field:
+          type: string
+        message:
+          type: string
+        code:
+          type: string
+
+    ApiErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, details]
+          properties:
+            code:
+              type: string
+              description: >
+                Stable English SCREAMING_SNAKE_CASE error code (e.g., VALIDATION_ERROR, UNAUTHORIZED,
+                FORBIDDEN, APPOINTMENT_NOT_FOUND, OWNER_NOT_FOUND, PET_NOT_FOUND, VETERINARIAN_NOT_FOUND,
+                PET_OWNER_MISMATCH, PET_NOT_ACTIVE, APPOINTMENT_OVERLAP, INVALID_APPOINTMENT_TRANSITION).
+            message:
+              type: string
+              description: Localized human-readable error message matching Accept-Language.
+            details:
+              type: array
+              items:
+                $ref: '#/components/schemas/ApiErrorDetail'
+
+  responses:
+    ValidationError:
+      description: Request validation failed (e.g., invalid date/duration or missing cancellationReason)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: VALIDATION_ERROR
+              message: Los datos proporcionados no son válidos.
+              details:
+                - field: cancellationReason
+                  message: El motivo de cancelación es obligatorio al cancelar una cita.
+                  code: REQUIRED_FIELD
+    UnauthorizedError:
+      description: Missing or invalid authentication token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: UNAUTHORIZED
+              message: Se requiere autenticación válida.
+              details: []
+    ForbiddenError:
+      description: Authenticated user lacks required role
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: FORBIDDEN
+              message: No tienes permisos para realizar esta acción.
+              details: []
+    NotFoundError:
+      description: Appointment, owner, pet, or veterinarian not found in the authenticated tenant
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: APPOINTMENT_NOT_FOUND
+              message: No se encontró la cita solicitada.
+              details: []
+    AppointmentConflictError:
+      description: Ownership mismatch (PET_OWNER_MISMATCH, PET_NOT_ACTIVE), veterinarian slot overlap (APPOINTMENT_OVERLAP), or terminal state edit (INVALID_APPOINTMENT_TRANSITION)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          examples:
+            ownershipMismatch:
+              summary: Pet does not belong to selected owner
+              value:
+                error:
+                  code: PET_OWNER_MISMATCH
+                  message: La mascota seleccionada no pertenece al propietario indicado.
+                  details:
+                    - field: petId
+                      message: La mascota no corresponde al propietario seleccionado.
+                      code: PET_OWNER_MISMATCH
+            petNotActive:
+              summary: Pet is not in ACTIVE status
+              value:
+                error:
+                  code: PET_NOT_ACTIVE
+                  message: No se puede agendar una cita para una mascota inactiva o fallecida.
+                  details:
+                    - field: petId
+                      message: La mascota debe estar activa.
+                      code: PET_NOT_ACTIVE
+            overlap:
+              summary: Veterinarian schedule overlap
+              value:
+                error:
+                  code: APPOINTMENT_OVERLAP
+                  message: El veterinario ya tiene otra cita activa en el rango horario seleccionado.
+                  details:
+                    - field: startAt
+                      message: Horario solapado con otra cita existente.
+                      code: APPOINTMENT_OVERLAP
+    TransitionConflictError:
+      description: Forbidden appointment status transition (e.g., CANCELLED to COMPLETED)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: INVALID_APPOINTMENT_TRANSITION
+              message: No se permite cambiar la cita del estado CANCELLED a COMPLETED.
+              details:
+                - field: status
+                  message: Transición de estado no permitida.
+                  code: INVALID_APPOINTMENT_TRANSITION
+    InternalError:
+      description: Unexpected server error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: INTERNAL_ERROR
+              message: Ocurrió un error interno del servidor.
+              details: []
