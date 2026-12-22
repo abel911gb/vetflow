@@ -1,0 +1,719 @@
+openapi: 3.1.0
+info:
+  title: VetFlow — Inventory & Stock Control API (MOD-04)
+  version: 0.1.0
+  description: >
+    Draft OpenAPI 3.1 contract for VetFlow Module 04 (Inventory & Stock Control).
+    All endpoints enforce multi-tenant isolation via JWT session context (tenantId is never accepted in payloads),
+    enforce unique SKUs per tenant, guarantee that Product.currentStock is mutated solely through audited
+    StockMovement transactions (never via PATCH /products/{productId}), prevent negative stock balances,
+    and localize error messages according to Accept-Language ('es' | 'en', default 'es').
+servers:
+  - url: /api/v1
+    description: VetFlow REST API v1
+
+security:
+  - BearerAuth: []
+
+tags:
+  - name: Products
+    description: Product catalog CRUD with soft-delete archival (US-001, US-002, US-003)
+  - name: StockMovements
+    description: Audited IN / OUT / ADJUSTMENT stock movements and movement history (US-004)
+  - name: InventoryAlerts
+    description: Low-stock alert queries (US-005)
+
+paths:
+  /products:
+    get:
+      tags: [Products]
+      operationId: listProducts
+      summary: List paginated non-deleted products for the authenticated clinic
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguageHeader'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - name: category
+          in: query
+          required: false
+          description: Filter products by category.
+          schema:
+            $ref: '#/components/schemas/ProductCategory'
+        - name: status
+          in: query
+          required: false
+          description: Filter products by status (ACTIVE or INACTIVE).
+          schema:
+            $ref: '#/components/schemas/ProductStatus'
+        - name: q
+          in: query
+          required: false
+          description: Optional search term matching product name or SKU.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+      responses:
+        '200':
+          description: Paginated list of products
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedProductsResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    post:
+      tags: [Products]
+      operationId: createProduct
+      summary: Create a new catalog product with unique SKU per clinic
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguageHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateProductRequest'
+      responses:
+        '201':
+          description: Product created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/SkuConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /products/{productId}:
+    parameters:
+      - $ref: '#/components/parameters/AcceptLanguageHeader'
+      - $ref: '#/components/parameters/ProductIdPath'
+    get:
+      tags: [Products]
+      operationId: getProductById
+      summary: Get a non-deleted product by ID
+      responses:
+        '200':
+          description: Product retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    patch:
+      tags: [Products]
+      operationId: updateProduct
+      summary: Partially update product metadata (direct mutation of currentStock is forbidden)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProductRequest'
+      responses:
+        '200':
+          description: Product updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/SkuConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    delete:
+      tags: [Products]
+      operationId: archiveProduct
+      summary: Soft-delete / archive a product (sets deletedAt without physical deletion)
+      responses:
+        '204':
+          description: Product archived successfully
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/StockConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /products/{productId}/movements:
+    parameters:
+      - $ref: '#/components/parameters/AcceptLanguageHeader'
+      - $ref: '#/components/parameters/ProductIdPath'
+    get:
+      tags: [StockMovements]
+      operationId: listProductStockMovements
+      summary: List paginated audited stock movements for a product
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - name: type
+          in: query
+          required: false
+          description: Filter movements by type (IN, OUT, ADJUSTMENT).
+          schema:
+            $ref: '#/components/schemas/StockMovementType'
+      responses:
+        '200':
+          description: Paginated stock movement history ordered chronologically descending
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedStockMovementsResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    post:
+      tags: [StockMovements]
+      operationId: createStockMovement
+      summary: Record an audited stock movement (IN, OUT, ADJUSTMENT) and atomically update product stock
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateStockMovementRequest'
+      responses:
+        '201':
+          description: Stock movement recorded and product stock updated atomically
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockMovementResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/StockConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /inventory/low-stock:
+    get:
+      tags: [InventoryAlerts]
+      operationId: listLowStockAlerts
+      summary: List paginated active products where currentStock <= minStockThreshold
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguageHeader'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - name: category
+          in: query
+          required: false
+          description: Optional filter by product category.
+          schema:
+            $ref: '#/components/schemas/ProductCategory'
+      responses:
+        '200':
+          description: Paginated list of active products at or below minimum stock threshold
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedProductsResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT access token carrying userId, tenantId, role, and locale.
+
+  parameters:
+    AcceptLanguageHeader:
+      name: Accept-Language
+      in: header
+      required: false
+      description: Preferred response language for localized error messages ('es' or 'en'). Defaults to 'es'.
+      schema:
+        type: string
+        enum: [es, en]
+        default: es
+    PageQuery:
+      name: page
+      in: query
+      required: false
+      description: 1-based page number.
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    LimitQuery:
+      name: limit
+      in: query
+      required: false
+      description: Number of items per page (max 100).
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    ProductIdPath:
+      name: productId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  schemas:
+    ProductCategory:
+      type: string
+      enum: [MEDICATION, VACCINE, FOOD, CONSUMABLE]
+
+    ProductUnit:
+      type: string
+      enum: [UNIT, BOX, BOTTLE, VIAL, PACK, ML, L, G, KG]
+
+    ProductStatus:
+      type: string
+      enum: [ACTIVE, INACTIVE]
+
+    StockMovementType:
+      type: string
+      enum: [IN, OUT, ADJUSTMENT]
+
+    Product:
+      type: object
+      required:
+        - id
+        - tenantId
+        - sku
+        - name
+        - category
+        - unit
+        - salePrice
+        - currentStock
+        - minStockThreshold
+        - status
+        - createdBy
+        - updatedBy
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        sku:
+          type: string
+          minLength: 1
+          maxLength: 64
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: ['string', 'null']
+          maxLength: 1000
+        category:
+          $ref: '#/components/schemas/ProductCategory'
+        unit:
+          $ref: '#/components/schemas/ProductUnit'
+        salePrice:
+          type: number
+          minimum: 0
+        currentStock:
+          type: number
+          minimum: 0
+        minStockThreshold:
+          type: number
+          minimum: 0
+        status:
+          $ref: '#/components/schemas/ProductStatus'
+        createdBy:
+          type: string
+          format: uuid
+        updatedBy:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        deletedAt:
+          type: ['string', 'null']
+          format: date-time
+
+    CreateProductRequest:
+      type: object
+      required: [sku, name, category, unit, salePrice, minStockThreshold]
+      additionalProperties: false
+      properties:
+        sku:
+          type: string
+          minLength: 1
+          maxLength: 64
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: ['string', 'null']
+          maxLength: 1000
+        category:
+          $ref: '#/components/schemas/ProductCategory'
+        unit:
+          $ref: '#/components/schemas/ProductUnit'
+        salePrice:
+          type: number
+          minimum: 0
+        minStockThreshold:
+          type: number
+          minimum: 0
+        initialStock:
+          type: number
+          minimum: 0
+          default: 0
+          description: Optional initial stock; when > 0, atomically creates an initial IN StockMovement.
+        initialStockReason:
+          type: ['string', 'null']
+          maxLength: 500
+        status:
+          $ref: '#/components/schemas/ProductStatus'
+
+    UpdateProductRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      description: Product metadata update payload. currentStock is strictly forbidden here and must be changed via StockMovement.
+      properties:
+        sku:
+          type: string
+          minLength: 1
+          maxLength: 64
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: ['string', 'null']
+          maxLength: 1000
+        category:
+          $ref: '#/components/schemas/ProductCategory'
+        unit:
+          $ref: '#/components/schemas/ProductUnit'
+        salePrice:
+          type: number
+          minimum: 0
+        minStockThreshold:
+          type: number
+          minimum: 0
+        status:
+          $ref: '#/components/schemas/ProductStatus'
+
+    StockMovement:
+      type: object
+      required:
+        - id
+        - tenantId
+        - productId
+        - type
+        - quantityDelta
+        - previousStock
+        - newStock
+        - reason
+        - createdBy
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        productId:
+          type: string
+          format: uuid
+        type:
+          $ref: '#/components/schemas/StockMovementType'
+        quantityDelta:
+          type: number
+          not:
+            const: 0
+        previousStock:
+          type: number
+          minimum: 0
+        newStock:
+          type: number
+          minimum: 0
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+        createdBy:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+
+    CreateStockMovementRequest:
+      type: object
+      required: [type, quantityDelta, reason]
+      additionalProperties: false
+      properties:
+        type:
+          $ref: '#/components/schemas/StockMovementType'
+        quantityDelta:
+          type: number
+          not:
+            const: 0
+          description: Signed non-zero stock delta (positive for IN, negative for OUT, signed non-zero for ADJUSTMENT).
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+
+    ProductResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Product'
+
+    StockMovementResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [movement, product]
+          properties:
+            movement:
+              $ref: '#/components/schemas/StockMovement'
+            product:
+              $ref: '#/components/schemas/Product'
+
+    PaginationMeta:
+      type: object
+      required: [page, limit, total, totalPages]
+      properties:
+        page:
+          type: integer
+          minimum: 1
+        limit:
+          type: integer
+          minimum: 1
+        total:
+          type: integer
+          minimum: 0
+        totalPages:
+          type: integer
+          minimum: 0
+
+    PaginatedProductsResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Product'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    PaginatedStockMovementsResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/StockMovement'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    ApiErrorDetail:
+      type: object
+      required: [message]
+      properties:
+        field:
+          type: string
+        message:
+          type: string
+        code:
+          type: string
+
+    ApiErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, details]
+          properties:
+            code:
+              type: string
+              description: >
+                Stable English SCREAMING_SNAKE_CASE error code (e.g., VALIDATION_ERROR, UNAUTHORIZED,
+                FORBIDDEN, PRODUCT_NOT_FOUND, SKU_ALREADY_EXISTS, INSUFFICIENT_STOCK, PRODUCT_ARCHIVED).
+            message:
+              type: string
+              description: Localized human-readable error message matching Accept-Language.
+            details:
+              type: array
+              items:
+                $ref: '#/components/schemas/ApiErrorDetail'
+
+  responses:
+    ValidationError:
+      description: Request validation failed (including forbidden direct currentStock update)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: VALIDATION_ERROR
+              message: Los datos proporcionados no son válidos.
+              details:
+                - field: reason
+                  message: El motivo del movimiento de stock es obligatorio.
+                  code: REQUIRED_FIELD
+    UnauthorizedError:
+      description: Missing or invalid authentication token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: UNAUTHORIZED
+              message: Se requiere autenticación válida.
+              details: []
+    ForbiddenError:
+      description: Authenticated user lacks required role
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: FORBIDDEN
+              message: No tienes permisos para realizar esta acción en inventario.
+              details: []
+    NotFoundError:
+      description: Product not found or belongs to another tenant
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: PRODUCT_NOT_FOUND
+              message: No se encontró el producto solicitado.
+              details: []
+    SkuConflictError:
+      description: Duplicate SKU within the authenticated tenant
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: SKU_ALREADY_EXISTS
+              message: Ya existe un producto registrado con ese SKU en la clínica.
+              details:
+                - field: sku
+                  message: El código SKU ya está en uso.
+                  code: SKU_ALREADY_EXISTS
+    StockConflictError:
+      description: Insufficient stock (resulting stock < 0) or archived product conflict
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          examples:
+            insufficientStock:
+              summary: Resulting stock would drop below zero
+              value:
+                error:
+                  code: INSUFFICIENT_STOCK
+                  message: No hay stock suficiente para completar la salida o ajuste solicitado.
+                  details:
+                    - field: quantityDelta
+                      message: El stock resultante no puede ser menor que cero.
+                      code: INSUFFICIENT_STOCK
+            productArchived:
+              summary: Product is archived
+              value:
+                error:
+                  code: PRODUCT_ARCHIVED
+                  message: No se pueden registrar movimientos sobre un producto archivado.
+                  details: []
+    InternalError:
+      description: Unexpected server error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: INTERNAL_ERROR
+              message: Ocurrió un error interno del servidor.
+              details: []
