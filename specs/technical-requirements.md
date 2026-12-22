@@ -11,7 +11,7 @@
 ## 2. Official Technology Stack
 | Layer | Technology | Standard / Constraint |
 | :--- | :--- | :--- |
-| **Runtime** | Node.js 20 LTS+ | ESM (`"type": "module"`). |
+| **Runtime** | Node.js 24 LTS (24.24.0+) | ESM (`"type": "module"`). |
 | **Language** | TypeScript 5.x | `strict: true`, `noUncheckedIndexedAccess: true`, no explicit `any`. |
 | **Backend API** | Fastify 5 + Zod | Strict validation of params, query, body, and responses via `@vetflow/shared`. |
 | **ORM / Database** | Prisma + PostgreSQL 16 | Versioned migrations. No raw SQL without an approved ADR. |

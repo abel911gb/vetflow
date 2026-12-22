@@ -5,4 +5,9 @@ coverage/
 .env
 .env.local
 *.log
+*.tsbuildinfo
 .DS_Store
+packages/backend/src/generated/
+packages/frontend/next-env.d.ts
+packages/e2e/playwright-report/
+packages/e2e/test-results/
