@@ -1,0 +1,873 @@
+openapi: 3.1.0
+info:
+  title: VetFlow — Invoicing & Automatic Stock Deduction API (MOD-05)
+  version: 0.1.0
+  description: >
+    Draft OpenAPI 3.1 contract for VetFlow Module 05 (Invoicing).
+    All endpoints enforce multi-tenant isolation via JWT session context (tenantId is never accepted in payloads),
+    combine clinical services and MOD-04 inventory products on invoices linked to an active Owner
+    (and optionally an Appointment or MedicalRecord), atomically deduct inventory stock via OUT StockMovements
+    when transitioning from DRAFT to ISSUED, enforce strict immutability for PAID and VOID invoices,
+    and localize error messages according to Accept-Language ('es' | 'en', default 'es').
+servers:
+  - url: /api/v1
+    description: VetFlow REST API v1
+
+security:
+  - BearerAuth: []
+
+tags:
+  - name: Invoices
+    description: Draft invoice management, listing, issuing with stock deduction, payment, and voiding (US-001..US-005)
+
+paths:
+  /invoices:
+    get:
+      tags: [Invoices]
+      operationId: listInvoices
+      summary: List paginated invoices for the authenticated clinic
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguageHeader'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - name: status
+          in: query
+          required: false
+          description: Filter invoices by lifecycle status (DRAFT, ISSUED, PAID, VOID).
+          schema:
+            $ref: '#/components/schemas/InvoiceStatus'
+        - name: ownerId
+          in: query
+          required: false
+          description: Filter invoices belonging to a specific owner within the clinic.
+          schema:
+            type: string
+            format: uuid
+        - name: appointmentId
+          in: query
+          required: false
+          description: Filter invoices linked to a specific appointment within the clinic.
+          schema:
+            type: string
+            format: uuid
+        - name: medicalRecordId
+          in: query
+          required: false
+          description: Filter invoices linked to a specific medical record within the clinic.
+          schema:
+            type: string
+            format: uuid
+        - name: from
+          in: query
+          required: false
+          description: Filter invoices with createdAt >= from (ISO-8601 UTC date-time).
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          description: Filter invoices with createdAt <= to (ISO-8601 UTC date-time).
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: Paginated list of invoices ordered by createdAt descending
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedInvoicesResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    post:
+      tags: [Invoices]
+      operationId: createDraftInvoice
+      summary: Create a new DRAFT invoice combining services and inventory products (no stock deduction yet)
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguageHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateInvoiceRequest'
+      responses:
+        '201':
+          description: Draft invoice created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoiceDetailResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/DraftReferenceConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /invoices/{invoiceId}:
+    parameters:
+      - $ref: '#/components/parameters/AcceptLanguageHeader'
+      - $ref: '#/components/parameters/InvoiceIdPath'
+    get:
+      tags: [Invoices]
+      operationId: getInvoiceById
+      summary: Get full invoice details including lines, owner summary, and audit timestamps
+      responses:
+        '200':
+          description: Invoice details retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoiceDetailResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    patch:
+      tags: [Invoices]
+      operationId: updateDraftInvoice
+      summary: Update a DRAFT invoice (rejected with 409 once ISSUED, PAID, or VOID)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateInvoiceRequest'
+      responses:
+        '200':
+          description: Draft invoice updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoiceDetailResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/InvoiceEditConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    delete:
+      tags: [Invoices]
+      operationId: deleteDraftInvoice
+      summary: Discard a DRAFT invoice (rejected with 409 once ISSUED, PAID, or VOID)
+      responses:
+        '204':
+          description: Draft invoice discarded successfully
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ImmutabilityOrTransitionError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /invoices/{invoiceId}/issue:
+    parameters:
+      - $ref: '#/components/parameters/AcceptLanguageHeader'
+      - $ref: '#/components/parameters/InvoiceIdPath'
+    post:
+      tags: [Invoices]
+      operationId: issueInvoice
+      summary: Transition a DRAFT invoice to ISSUED and atomically deduct OUT stock movements for product lines
+      responses:
+        '200':
+          description: Invoice issued and inventory stock deducted atomically
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoiceDetailResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/IssueConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /invoices/{invoiceId}/pay:
+    parameters:
+      - $ref: '#/components/parameters/AcceptLanguageHeader'
+      - $ref: '#/components/parameters/InvoiceIdPath'
+    post:
+      tags: [Invoices]
+      operationId: payInvoice
+      summary: Transition an ISSUED invoice to PAID (immutable thereafter)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PayInvoiceRequest'
+      responses:
+        '200':
+          description: Invoice marked as PAID successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoiceDetailResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ImmutabilityOrTransitionError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /invoices/{invoiceId}/void:
+    parameters:
+      - $ref: '#/components/parameters/AcceptLanguageHeader'
+      - $ref: '#/components/parameters/InvoiceIdPath'
+    post:
+      tags: [Invoices]
+      operationId: voidInvoice
+      summary: Transition an ISSUED invoice to VOID with mandatory reason (immutable thereafter)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VoidInvoiceRequest'
+      responses:
+        '200':
+          description: Invoice voided successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoiceDetailResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ImmutabilityOrTransitionError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT access token carrying userId, tenantId, role, and locale.
+
+  parameters:
+    AcceptLanguageHeader:
+      name: Accept-Language
+      in: header
+      required: false
+      description: Preferred response language for localized error messages ('es' or 'en'). Defaults to 'es'.
+      schema:
+        type: string
+        enum: [es, en]
+        default: es
+    PageQuery:
+      name: page
+      in: query
+      required: false
+      description: 1-based page number.
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    LimitQuery:
+      name: limit
+      in: query
+      required: false
+      description: Number of items per page (max 100).
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    InvoiceIdPath:
+      name: invoiceId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  schemas:
+    SupportedLocale:
+      type: string
+      enum: [es, en]
+
+    AppointmentStatus:
+      type: string
+      enum: [SCHEDULED, CONFIRMED, IN_PROGRESS, COMPLETED, CANCELLED, NO_SHOW]
+
+    MedicalRecordStatus:
+      type: string
+      enum: [DRAFT, SIGNED]
+
+    InvoiceStatus:
+      type: string
+      enum: [DRAFT, ISSUED, PAID, VOID]
+
+    InvoiceLineType:
+      type: string
+      enum: [SERVICE, PRODUCT]
+
+    PaymentMethod:
+      type: string
+      enum: [CASH, CARD, TRANSFER, OTHER]
+
+    OwnerSummary:
+      type: object
+      required: [id, firstName, lastName, phone, preferredLocale]
+      properties:
+        id:
+          type: string
+          format: uuid
+        firstName:
+          type: string
+        lastName:
+          type: string
+        phone:
+          type: string
+        preferredLocale:
+          $ref: '#/components/schemas/SupportedLocale'
+
+    AppointmentSummary:
+      type: object
+      required: [id, startAt, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        startAt:
+          type: string
+          format: date-time
+        status:
+          $ref: '#/components/schemas/AppointmentStatus'
+
+    MedicalRecordSummary:
+      type: object
+      required: [id, visitDate, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        visitDate:
+          type: string
+          format: date-time
+        status:
+          $ref: '#/components/schemas/MedicalRecordStatus'
+
+    InvoiceLine:
+      type: object
+      required:
+        - id
+        - invoiceId
+        - lineType
+        - description
+        - quantity
+        - unitPrice
+        - taxRatePct
+        - lineSubtotal
+        - lineTaxAmount
+        - lineTotal
+      properties:
+        id:
+          type: string
+          format: uuid
+        invoiceId:
+          type: string
+          format: uuid
+        lineType:
+          $ref: '#/components/schemas/InvoiceLineType'
+        productId:
+          type: ['string', 'null']
+          format: uuid
+        description:
+          type: string
+          minLength: 1
+          maxLength: 255
+        quantity:
+          type: number
+          exclusiveMinimum: 0
+        unitPrice:
+          type: number
+          minimum: 0
+        taxRatePct:
+          type: number
+          minimum: 0
+          maximum: 100
+        lineSubtotal:
+          type: number
+          minimum: 0
+        lineTaxAmount:
+          type: number
+          minimum: 0
+        lineTotal:
+          type: number
+          minimum: 0
+
+    InvoiceLineInput:
+      type: object
+      required: [lineType, description, quantity, unitPrice]
+      additionalProperties: false
+      properties:
+        lineType:
+          $ref: '#/components/schemas/InvoiceLineType'
+        productId:
+          type: ['string', 'null']
+          format: uuid
+          description: Required when lineType is PRODUCT; must be null/omitted when SERVICE.
+        description:
+          type: string
+          minLength: 1
+          maxLength: 255
+        quantity:
+          type: number
+          exclusiveMinimum: 0
+        unitPrice:
+          type: number
+          minimum: 0
+        taxRatePct:
+          type: number
+          minimum: 0
+          maximum: 100
+          default: 0
+
+    Invoice:
+      type: object
+      required:
+        - id
+        - tenantId
+        - ownerId
+        - status
+        - lines
+        - subtotal
+        - taxAmount
+        - totalAmount
+        - createdBy
+        - updatedBy
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        invoiceNumber:
+          type: ['string', 'null']
+          maxLength: 64
+        ownerId:
+          type: string
+          format: uuid
+        appointmentId:
+          type: ['string', 'null']
+          format: uuid
+        medicalRecordId:
+          type: ['string', 'null']
+          format: uuid
+        status:
+          $ref: '#/components/schemas/InvoiceStatus'
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/InvoiceLine'
+        subtotal:
+          type: number
+          minimum: 0
+        taxAmount:
+          type: number
+          minimum: 0
+        totalAmount:
+          type: number
+          minimum: 0
+        notes:
+          type: ['string', 'null']
+          maxLength: 1000
+        paymentMethod:
+          oneOf:
+            - $ref: '#/components/schemas/PaymentMethod'
+            - type: 'null'
+        voidReason:
+          type: ['string', 'null']
+          maxLength: 500
+        issuedBy:
+          type: ['string', 'null']
+          format: uuid
+        issuedAt:
+          type: ['string', 'null']
+          format: date-time
+        paidBy:
+          type: ['string', 'null']
+          format: uuid
+        paidAt:
+          type: ['string', 'null']
+          format: date-time
+        voidedBy:
+          type: ['string', 'null']
+          format: uuid
+        voidedAt:
+          type: ['string', 'null']
+          format: date-time
+        createdBy:
+          type: string
+          format: uuid
+        updatedBy:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    InvoiceDetail:
+      allOf:
+        - $ref: '#/components/schemas/Invoice'
+        - type: object
+          required: [owner]
+          properties:
+            owner:
+              $ref: '#/components/schemas/OwnerSummary'
+            appointment:
+              oneOf:
+                - $ref: '#/components/schemas/AppointmentSummary'
+                - type: 'null'
+            medicalRecord:
+              oneOf:
+                - $ref: '#/components/schemas/MedicalRecordSummary'
+                - type: 'null'
+
+    CreateInvoiceRequest:
+      type: object
+      required: [ownerId, lines]
+      additionalProperties: false
+      properties:
+        ownerId:
+          type: string
+          format: uuid
+        appointmentId:
+          type: ['string', 'null']
+          format: uuid
+        medicalRecordId:
+          type: ['string', 'null']
+          format: uuid
+        lines:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/InvoiceLineInput'
+        notes:
+          type: ['string', 'null']
+          maxLength: 1000
+
+    UpdateInvoiceRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        ownerId:
+          type: string
+          format: uuid
+        appointmentId:
+          type: ['string', 'null']
+          format: uuid
+        medicalRecordId:
+          type: ['string', 'null']
+          format: uuid
+        lines:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/InvoiceLineInput'
+        notes:
+          type: ['string', 'null']
+          maxLength: 1000
+
+    PayInvoiceRequest:
+      type: object
+      required: [paymentMethod]
+      additionalProperties: false
+      properties:
+        paymentMethod:
+          $ref: '#/components/schemas/PaymentMethod'
+
+    VoidInvoiceRequest:
+      type: object
+      required: [voidReason]
+      additionalProperties: false
+      properties:
+        voidReason:
+          type: string
+          minLength: 1
+          maxLength: 500
+
+    InvoiceDetailResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/InvoiceDetail'
+
+    PaginationMeta:
+      type: object
+      required: [page, limit, total, totalPages]
+      properties:
+        page:
+          type: integer
+          minimum: 1
+        limit:
+          type: integer
+          minimum: 1
+        total:
+          type: integer
+          minimum: 0
+        totalPages:
+          type: integer
+          minimum: 0
+
+    PaginatedInvoicesResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/InvoiceDetail'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    ApiErrorDetail:
+      type: object
+      required: [message]
+      properties:
+        field:
+          type: string
+        message:
+          type: string
+        code:
+          type: string
+
+    ApiErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, details]
+          properties:
+            code:
+              type: string
+              description: >
+                Stable English SCREAMING_SNAKE_CASE error code (e.g., VALIDATION_ERROR, UNAUTHORIZED,
+                FORBIDDEN, INVOICE_NOT_FOUND, OWNER_NOT_FOUND, APPOINTMENT_NOT_FOUND, MEDICAL_RECORD_NOT_FOUND,
+                PRODUCT_NOT_FOUND, PRODUCT_ARCHIVED, APPOINTMENT_OWNER_MISMATCH, INSUFFICIENT_STOCK,
+                INVALID_INVOICE_TRANSITION, INVOICE_IMMUTABLE).
+            message:
+              type: string
+              description: Localized human-readable error message matching Accept-Language.
+            details:
+              type: array
+              items:
+                $ref: '#/components/schemas/ApiErrorDetail'
+
+  responses:
+    ValidationError:
+      description: Request validation failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: VALIDATION_ERROR
+              message: Los datos proporcionados no son válidos.
+              details:
+                - field: voidReason
+                  message: El motivo de anulación es obligatorio.
+                  code: REQUIRED_FIELD
+    UnauthorizedError:
+      description: Missing or invalid authentication token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: UNAUTHORIZED
+              message: Se requiere autenticación válida.
+              details: []
+    ForbiddenError:
+      description: Authenticated user lacks required role
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: FORBIDDEN
+              message: No tienes permisos para realizar esta acción de facturación.
+              details: []
+    NotFoundError:
+      description: Invoice, owner, appointment, medical record, or product not found in the authenticated tenant
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: INVOICE_NOT_FOUND
+              message: No se encontró la factura solicitada.
+              details: []
+    DraftReferenceConflictError:
+      description: Cross-entity reference conflict (archived product or appointment/owner mismatch)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          examples:
+            productArchived:
+              summary: Product is archived or inactive
+              value:
+                error:
+                  code: PRODUCT_ARCHIVED
+                  message: No se puede facturar un producto archivado o inactivo.
+                  details:
+                    - field: lines[0].productId
+                      message: El producto no está disponible para facturación.
+                      code: PRODUCT_ARCHIVED
+            appointmentOwnerMismatch:
+              summary: Appointment does not belong to selected owner
+              value:
+                error:
+                  code: APPOINTMENT_OWNER_MISMATCH
+                  message: La cita indicada no pertenece al propietario seleccionado.
+                  details:
+                    - field: appointmentId
+                      message: La cita pertenece a otro propietario.
+                      code: APPOINTMENT_OWNER_MISMATCH
+    InvoiceEditConflictError:
+      description: Invoice cannot be edited (immutable PAID/VOID or already ISSUED) or reference conflict
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          examples:
+            immutable:
+              summary: PAID or VOID invoice is immutable
+              value:
+                error:
+                  code: INVOICE_IMMUTABLE
+                  message: Una factura pagada o anulada es inmutable y no puede modificarse.
+                  details: []
+            alreadyIssued:
+              summary: ISSUED invoice lines cannot be edited
+              value:
+                error:
+                  code: INVALID_INVOICE_TRANSITION
+                  message: Solo pueden editarse facturas en estado DRAFT.
+                  details: []
+    IssueConflictError:
+      description: Insufficient inventory stock on issue, archived product, or invalid status transition
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          examples:
+            insufficientStock:
+              summary: One or more product lines lack sufficient stock
+              value:
+                error:
+                  code: INSUFFICIENT_STOCK
+                  message: No hay stock suficiente para emitir la factura; no se aplicaron deducciones.
+                  details:
+                    - field: lines[1].quantity
+                      message: Stock insuficiente para el producto seleccionado.
+                      code: INSUFFICIENT_STOCK
+            invalidTransition:
+              summary: Invoice is not in DRAFT status
+              value:
+                error:
+                  code: INVALID_INVOICE_TRANSITION
+                  message: Solo pueden emitirse facturas en estado DRAFT.
+                  details: []
+    ImmutabilityOrTransitionError:
+      description: Forbidden state transition or immutable PAID/VOID invoice
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          examples:
+            immutable:
+              summary: PAID or VOID invoice is immutable
+              value:
+                error:
+                  code: INVOICE_IMMUTABLE
+                  message: Una factura en estado PAID o VOID es inmutable y no admite cambios.
+                  details: []
+            invalidTransition:
+              summary: Invalid lifecycle state transition
+              value:
+                error:
+                  code: INVALID_INVOICE_TRANSITION
+                  message: La transición de estado solicitada no está permitida para la factura actual.
+                  details: []
+    InternalError:
+      description: Unexpected server error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: INTERNAL_ERROR
+              message: Ocurrió un error interno del servidor.
+              details: []
