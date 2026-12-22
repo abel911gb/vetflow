@@ -34,4 +34,4 @@ priority: high
 - **Integración API**: Consume `GET /api/v1/auth/me`, `POST /api/v1/auth/refresh`, `POST /api/v1/auth/logout` y `PATCH /api/v1/auth/me`.
 - **Roles RBAC**: Control visual y guards de ruta para `ADMIN`, `VET`, `RECEPTIONIST`.
 - **Namespaces i18n**: `navigation`, `auth`, `common`
-- **Dependencia de decisión**: Confirmar `OPEN_QUESTION-03` (manejo de tokens en Next.js App Router).
+- **Decisiones confirmadas**: `OPEN_QUESTION-03` (gestión de sesión en Next.js App Router mediante patrón BFF con cookies `HttpOnly`, `SameSite=Lax` y refresco transparente).

@@ -10,7 +10,7 @@ priority: high
 
 ## Narrativa
 - **Como** usuario autenticado (`ADMIN`, `VET` o `RECEPTIONIST`)
-- **Quiero** consultar mi perfil de sesión y configuración de clínica en `/api/v1/auth/me` y actualizar mi nombre o idioma preferido (`es` | `en`)
+- **Quiero** consultar mi perfil de sesión y configuración de clínica en `/api/v1/auth/me`, actualizar mi nombre o idioma preferido (`es` | `en`) y cambiar mi propia contraseña en `/api/v1/auth/me/password`
 - **Para** mantener sincronizada mi identidad, mi rol y mi idioma preferido entre sesiones y dispositivos.
 
 ## Criterios de Aceptación
@@ -30,7 +30,12 @@ priority: high
    - **Cuando** el backend valida el JWT o el usuario cambia de idioma en la cabecera de la aplicación
    - **Entonces** sin token válido responde HTTP `401 Unauthorized` (`UNAUTHORIZED`) localizado, y al cambiar el idioma en UI se actualiza la cookie `vetflow_locale` y se persiste `locale` vía `PATCH /api/v1/auth/me`.
 
+4. **Cambio de contraseña propia (`PATCH /api/v1/auth/me/password`)**
+   - **Dado** un usuario autenticado con contraseña actual válida
+   - **Cuando** envía `PATCH /api/v1/auth/me/password` con `{ currentPassword, newPassword }` cumpliendo la política (`8..128` caracteres, al menos 1 letra y 1 dígito)
+   - **Entonces** el sistema verifica `currentPassword` (respondiendo `401 INVALID_CREDENTIALS` si es incorrecta o `400 VALIDATION_ERROR` si `newPassword` coincide con la actual o es inválida), actualiza el hash `argon2id`, revoca los `RefreshToken` activos del usuario y retorna HTTP `204 No Content`.
+
 ## Notas Técnicas
-- **Endpoints**: `GET /api/v1/auth/me`, `PATCH /api/v1/auth/me`
+- **Endpoints**: `GET /api/v1/auth/me`, `PATCH /api/v1/auth/me`, `PATCH /api/v1/auth/me/password`
 - **Roles RBAC**: Cualquier usuario autenticado (`ADMIN`, `VET`, `RECEPTIONIST`).
 - **Namespaces i18n**: `auth`, `common`

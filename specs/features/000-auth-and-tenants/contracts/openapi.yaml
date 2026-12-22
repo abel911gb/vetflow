@@ -1,13 +1,14 @@
 openapi: 3.1.0
 info:
   title: VetFlow — Auth, Tenants, Staff & Clinic Configuration API (MOD-00)
-  version: 0.1.0
+  version: 1.0.0
   description: >
-    Draft OpenAPI 3.1 contract for VetFlow Module 00 (Foundation / MVP Prerequisite).
+    Validated OpenAPI 3.1 contract for VetFlow Module 00 (Foundation / MVP Prerequisite).
     Covers clinic (Tenant) onboarding and operational settings, JWT authentication
-    (Access Token + Refresh Token carrying userId, tenantId, role, and locale),
-    session lifecycle (/login, /refresh, /logout, /me), staff (User) CRUD with RBAC and soft deactivation,
-    strict multi-tenant isolation (tenantId derived exclusively from JWT),
+    (15m Access Token + 7d Refresh Token carrying userId, tenantId, role, and locale),
+    session lifecycle (/login with optional tenantId disambiguation, /refresh, /logout, /me,
+    /me/password), staff (User) CRUD with RBAC and soft deactivation/reactivation,
+    per-tenant email uniqueness, strict multi-tenant isolation (tenantId derived exclusively from JWT),
     and localized error messages via Accept-Language ('es' | 'en', default 'es').
 servers:
   - url: /api/v1
@@ -30,6 +31,9 @@ paths:
       tags: [Tenants]
       operationId: registerClinic
       summary: Register a new clinic (Tenant) with an initial ADMIN user and issue initial JWT tokens
+      description: >
+        Public self-service clinic onboarding (enabled when PUBLIC_REGISTRATION_ENABLED=true).
+        Allows registering a new clinic even if the ADMIN email already exists in another clinic.
       security: []
       parameters:
         - $ref: '#/components/parameters/AcceptLanguageHeader'
@@ -48,8 +52,8 @@ paths:
                 $ref: '#/components/schemas/AuthSessionResponse'
         '400':
           $ref: '#/components/responses/ValidationError'
-        '409':
-          $ref: '#/components/responses/EmailConflictError'
+        '403':
+          $ref: '#/components/responses/RegistrationDisabledError'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -57,7 +61,7 @@ paths:
     get:
       tags: [Tenants]
       operationId: getCurrentTenant
-      summary: Get operational configuration for the authenticated clinic (tenantId derived from JWT)
+      summary: Get operational configuration for the authenticated clinic (ADMIN, VET, RECEPTIONIST; tenantId derived from JWT)
       parameters:
         - $ref: '#/components/parameters/AcceptLanguageHeader'
       responses:
@@ -69,8 +73,6 @@ paths:
                 $ref: '#/components/schemas/TenantResponse'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
-        '403':
-          $ref: '#/components/responses/ForbiddenError'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -107,6 +109,11 @@ paths:
       tags: [Auth]
       operationId: login
       summary: Authenticate staff credentials and issue Access Token + Refresh Token
+      description: >
+        Verifies email and password against active accounts. Because email is unique per tenant,
+        an optional tenantId may be provided. When tenantId is omitted and credentials match
+        exactly one active clinic account, returns 200 OK; if credentials match multiple active
+        clinics, returns 409 TENANT_SELECTION_REQUIRED with matching { tenantId, name } options.
       security: []
       parameters:
         - $ref: '#/components/parameters/AcceptLanguageHeader'
@@ -127,6 +134,8 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/InvalidCredentialsError'
+        '409':
+          $ref: '#/components/responses/TenantSelectionRequiredError'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -162,7 +171,11 @@ paths:
     post:
       tags: [Auth]
       operationId: logout
-      summary: Revoke current refresh token / session
+      summary: Revoke current refresh token or all active sessions for the authenticated user
+      description: >
+        When refreshToken is provided in the request body, revokes that specific token
+        (when owned by the authenticated userId/tenantId). When omitted, revokes all active
+        RefreshToken sessions for the authenticated user.
       parameters:
         - $ref: '#/components/parameters/AcceptLanguageHeader'
       requestBody:
@@ -173,7 +186,7 @@ paths:
               $ref: '#/components/schemas/LogoutRequest'
       responses:
         '204':
-          description: Session logged out and refresh token revoked
+          description: Session logged out and refresh token(s) revoked
         '400':
           $ref: '#/components/responses/ValidationError'
         '401':
@@ -226,11 +239,34 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /auth/me/password:
+    patch:
+      tags: [Auth]
+      operationId: changeMyPassword
+      summary: Change current authenticated user password and revoke active refresh tokens
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguageHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+      responses:
+        '204':
+          description: Password updated and active refresh tokens revoked
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/InvalidCurrentPasswordError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /users:
     get:
       tags: [Users]
       operationId: listUsers
-      summary: List paginated staff users within the authenticated clinic (filterable by role and status)
+      summary: List paginated staff users within the authenticated clinic (ADMIN, VET, RECEPTIONIST; filterable by role and status)
       parameters:
         - $ref: '#/components/parameters/AcceptLanguageHeader'
         - $ref: '#/components/parameters/PageQuery'
@@ -266,8 +302,6 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
-        '403':
-          $ref: '#/components/responses/ForbiddenError'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -308,7 +342,7 @@ paths:
     get:
       tags: [Users]
       operationId: getUserById
-      summary: Get a staff user by ID within the authenticated clinic
+      summary: Get a staff user by ID within the authenticated clinic (ADMIN, VET, RECEPTIONIST)
       responses:
         '200':
           description: Staff user retrieved successfully
@@ -320,8 +354,6 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
-        '403':
-          $ref: '#/components/responses/ForbiddenError'
         '404':
           $ref: '#/components/responses/UserNotFoundError'
         '500':
@@ -353,7 +385,7 @@ paths:
         '404':
           $ref: '#/components/responses/UserNotFoundError'
         '409':
-          $ref: '#/components/responses/UserConflictError'
+          $ref: '#/components/responses/LastAdminConflictError'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -390,11 +422,11 @@ components:
       name: Accept-Language
       in: header
       required: false
-      description: Preferred response language for localized error messages ('es' or 'en'). Defaults to 'es'.
+      description: BCP-47 preferred response language for localized error messages (resolved to 'es' or 'en'; defaults to 'es').
       schema:
         type: string
-        enum: [es, en]
         default: es
+        example: es
     PageQuery:
       name: page
       in: query
@@ -435,6 +467,47 @@ components:
       type: string
       enum: [ACTIVE, INACTIVE]
 
+    JwtClaims:
+      type: object
+      required: [userId, tenantId, role, locale]
+      properties:
+        userId:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        role:
+          $ref: '#/components/schemas/UserRole'
+        locale:
+          $ref: '#/components/schemas/SupportedLocale'
+
+    TenantOption:
+      type: object
+      required: [tenantId, name]
+      properties:
+        tenantId:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 150
+
+    UserSummary:
+      type: object
+      required: [id, firstName, lastName, role]
+      properties:
+        id:
+          type: string
+          format: uuid
+        firstName:
+          type: string
+        lastName:
+          type: string
+        role:
+          $ref: '#/components/schemas/UserRole'
+
     Tenant:
       type: object
       required:
@@ -464,7 +537,7 @@ components:
           type: string
           minLength: 1
           maxLength: 64
-          description: IANA timezone identifier (e.g., Europe/Madrid, UTC).
+          description: Valid IANA timezone identifier verified via Intl.DateTimeFormat (e.g., Europe/Madrid, UTC).
         defaultTaxRatePct:
           type: number
           minimum: 0
@@ -564,6 +637,8 @@ components:
           format: password
           minLength: 8
           maxLength: 128
+          pattern: '^(?=.*[A-Za-z])(?=.*\d).{8,128}$'
+          description: Must be 8..128 characters and include at least one letter and one digit.
         firstName:
           type: string
           minLength: 1
@@ -610,6 +685,10 @@ components:
           format: password
           minLength: 1
           maxLength: 128
+        tenantId:
+          type: string
+          format: uuid
+          description: Optional target clinic ID when the same email is registered across multiple clinics.
 
     RefreshTokenRequest:
       type: object
@@ -644,6 +723,24 @@ components:
         locale:
           $ref: '#/components/schemas/SupportedLocale'
 
+    ChangePasswordRequest:
+      type: object
+      required: [currentPassword, newPassword]
+      additionalProperties: false
+      properties:
+        currentPassword:
+          type: string
+          format: password
+          minLength: 1
+          maxLength: 128
+        newPassword:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 128
+          pattern: '^(?=.*[A-Za-z])(?=.*\d).{8,128}$'
+          description: Must differ from currentPassword and include at least one letter and one digit.
+
     CreateUserRequest:
       type: object
       required: [email, password, firstName, lastName, role]
@@ -658,6 +755,8 @@ components:
           format: password
           minLength: 8
           maxLength: 128
+          pattern: '^(?=.*[A-Za-z])(?=.*\d).{8,128}$'
+          description: Must be 8..128 characters and include at least one letter and one digit.
         firstName:
           type: string
           minLength: 1
@@ -702,6 +801,8 @@ components:
         expiresInSeconds:
           type: integer
           minimum: 1
+          example: 900
+          description: Access Token lifetime in seconds (900 = 15 minutes).
 
     AuthSessionResponse:
       type: object
@@ -718,6 +819,8 @@ components:
             expiresInSeconds:
               type: integer
               minimum: 1
+              example: 900
+              description: Access Token lifetime in seconds (900 = 15 minutes).
             user:
               $ref: '#/components/schemas/User'
             tenant:
@@ -808,8 +911,9 @@ components:
               type: string
               description: >
                 Stable English SCREAMING_SNAKE_CASE error code (e.g., VALIDATION_ERROR, UNAUTHORIZED,
-                INVALID_CREDENTIALS, ACCOUNT_INACTIVE, INVALID_REFRESH_TOKEN, FORBIDDEN, USER_NOT_FOUND,
-                EMAIL_ALREADY_EXISTS, LAST_ADMIN_CANNOT_BE_DISABLED).
+                INVALID_CREDENTIALS, ACCOUNT_INACTIVE, INVALID_REFRESH_TOKEN, REGISTRATION_DISABLED,
+                TENANT_SELECTION_REQUIRED, FORBIDDEN, USER_NOT_FOUND, EMAIL_ALREADY_EXISTS,
+                LAST_ADMIN_CANNOT_BE_DISABLED, INTERNAL_ERROR).
             message:
               type: string
               description: Localized human-readable error message matching Accept-Language.
@@ -817,6 +921,29 @@ components:
               type: array
               items:
                 $ref: '#/components/schemas/ApiErrorDetail'
+
+    TenantSelectionRequiredResponse:
+      type: object
+      required: [error, tenants]
+      properties:
+        error:
+          type: object
+          required: [code, message, details]
+          properties:
+            code:
+              type: string
+              enum: [TENANT_SELECTION_REQUIRED]
+            message:
+              type: string
+            details:
+              type: array
+              items:
+                $ref: '#/components/schemas/ApiErrorDetail'
+        tenants:
+          type: array
+          minItems: 2
+          items:
+            $ref: '#/components/schemas/TenantOption'
 
   responses:
     ValidationError:
@@ -876,8 +1003,56 @@ components:
               code: INVALID_REFRESH_TOKEN
               message: El token de actualización es inválido o ha expirado.
               details: []
+    InvalidCurrentPasswordError:
+      description: Missing/invalid Access Token or incorrect currentPassword
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          examples:
+            unauthorized:
+              summary: Missing or invalid Access Token
+              value:
+                error:
+                  code: UNAUTHORIZED
+                  message: Se requiere autenticación válida.
+                  details: []
+            invalidCurrentPassword:
+              summary: Current password does not match
+              value:
+                error:
+                  code: INVALID_CREDENTIALS
+                  message: La contraseña actual es incorrecta.
+                  details: []
+    RegistrationDisabledError:
+      description: Public self-service registration is disabled by server configuration
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: REGISTRATION_DISABLED
+              message: El registro público de clínicas está deshabilitado.
+              details: []
+    TenantSelectionRequiredError:
+      description: Valid credentials match multiple active clinics; tenantId selection required
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/TenantSelectionRequiredResponse'
+          example:
+            error:
+              code: TENANT_SELECTION_REQUIRED
+              message: Tu correo pertenece a múltiples clínicas. Selecciona una clínica para continuar.
+              details: []
+            tenants:
+              - tenantId: 11111111-1111-4111-8111-111111111111
+                name: Clínica Veterinaria Norte
+              - tenantId: 22222222-2222-4222-8222-222222222222
+                name: Hospital Veterinario Sur
     ForbiddenError:
-      description: Authenticated user lacks required RBAC role (ADMIN)
+      description: Authenticated user lacks required RBAC permissions
       content:
         application/json:
           schema:
@@ -899,7 +1074,7 @@ components:
               message: No se encontró el usuario solicitado.
               details: []
     EmailConflictError:
-      description: Email address already registered
+      description: Email address already registered within the authenticated clinic
       content:
         application/json:
           schema:
@@ -907,10 +1082,10 @@ components:
           example:
             error:
               code: EMAIL_ALREADY_EXISTS
-              message: Ya existe una cuenta registrada con ese correo electrónico.
+              message: Ya existe una cuenta registrada con ese correo electrónico en esta clínica.
               details:
                 - field: email
-                  message: El correo electrónico ya está en uso.
+                  message: El correo electrónico ya está en uso en esta clínica.
                   code: EMAIL_ALREADY_EXISTS
     LastAdminConflictError:
       description: Cannot deactivate or demote the last active ADMIN of the clinic
@@ -923,30 +1098,6 @@ components:
               code: LAST_ADMIN_CANNOT_BE_DISABLED
               message: No se puede desactivar ni cambiar el rol del último administrador activo de la clínica.
               details: []
-    UserConflictError:
-      description: Duplicate email or last active ADMIN protection conflict
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ApiErrorEnvelope'
-          examples:
-            lastAdmin:
-              summary: Last active ADMIN protection
-              value:
-                error:
-                  code: LAST_ADMIN_CANNOT_BE_DISABLED
-                  message: No se puede desactivar ni cambiar el rol del último administrador activo de la clínica.
-                  details: []
-            emailConflict:
-              summary: Duplicate email
-              value:
-                error:
-                  code: EMAIL_ALREADY_EXISTS
-                  message: Ya existe una cuenta registrada con ese correo electrónico.
-                  details:
-                    - field: email
-                      message: El correo electrónico ya está en uso.
-                      code: EMAIL_ALREADY_EXISTS
     InternalError:
       description: Unexpected server error
       content:

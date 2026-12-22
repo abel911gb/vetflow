@@ -15,7 +15,7 @@
 
 | PRD ID | Module | User Stories | Status | Contract | Backend | Frontend | i18n (`en`/`es`) | QA/E2E | PR |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| [000-auth-and-tenants](./features/000-auth-and-tenants/prd.md) | MOD-00 | [`US-001`..`US-005`](./features/000-auth-and-tenants/user-stories/) | `draft` | [`openapi.yaml`](./features/000-auth-and-tenants/contracts/openapi.yaml) | ❌ | ❌ | ❌ | ❌ | - |
+| [000-auth-and-tenants](./features/000-auth-and-tenants/prd.md) | MOD-00 | [`US-001`..`US-005`](./features/000-auth-and-tenants/user-stories/) | `ready` | ✅ [`openapi.yaml`](./features/000-auth-and-tenants/contracts/openapi.yaml) | ❌ | ❌ | ❌ | ❌ | - |
 | [001-owners-and-pets](./features/001-owners-and-pets/prd.md) | MOD-01 | [`US-001`..`US-006`](./features/001-owners-and-pets/user-stories/) | `draft` | [`openapi.yaml`](./features/001-owners-and-pets/contracts/openapi.yaml) | ❌ | ❌ | ❌ | ❌ | - |
 | [002-scheduling-and-appointments](./features/002-scheduling-and-appointments/prd.md) | MOD-02 | [`US-001`..`US-005`](./features/002-scheduling-and-appointments/user-stories/) | `draft` | [`openapi.yaml`](./features/002-scheduling-and-appointments/contracts/openapi.yaml) | ❌ | ❌ | ❌ | ❌ | - |
 | [003-medical-reports](./features/003-medical-reports/prd.md) | MOD-03 | [`US-001`..`US-005`](./features/003-medical-reports/user-stories/) | `draft` | [`openapi.yaml`](./features/003-medical-reports/contracts/openapi.yaml) | ❌ | ❌ | ❌ | ❌ | - |
