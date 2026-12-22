@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.next/
+coverage/
+pnpm-lock.yaml
+packages/backend/src/generated/
+packages/frontend/next-env.d.ts
+packages/frontend/messages/

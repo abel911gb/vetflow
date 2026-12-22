@@ -1,0 +1,12 @@
+// Minimal Prisma schema for base infrastructure.
+// Domain models (Tenant, Owner, Pet, etc.) will be added in feature PRDs.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
