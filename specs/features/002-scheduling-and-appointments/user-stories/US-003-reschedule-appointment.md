@@ -15,15 +15,15 @@ priority: medium
 
 ## Criterios de Aceptación
 
-1. **Camino feliz — Reprogramación válida sin falso auto-solapamiento**
+1. **Camino feliz — Reprogramación válida sin falso auto-solapamiento y reversión desde `CONFIRMED`**
    - **Dado** una cita activa `A1` (`SCHEDULED` o `CONFIRMED`) para `V1` de `09:00` a `09:30` UTC
    - **Cuando** se envía `PATCH /api/v1/appointments/{appointmentId}` cambiando `startAt` a `09:15` UTC y `durationMinutes` a `30` (o cambiando `veterinarianId` a `V2`) con un `rescheduleReason` opcional
-   - **Entonces** el sistema excluye a `A1` de la comprobación de solapamiento, valida que no exista conflicto con otras citas, actualiza `endAt`, `updatedBy` y `updatedAt`, registra una entrada `RESCHEDULED` en `AppointmentChangeHistory` con valores anteriores/nuevos y retorna HTTP `200 OK`.
+   - **Entonces** el sistema excluye a `A1` de la comprobación de solapamiento, valida que `startAt` no esté en el pasado (`>= now() - 5 min`) y no exista conflicto con otras citas activas, si `A1` estaba `CONFIRMED` revierte su estado a `SCHEDULED` (manteniéndolo si solo cambian `reason`, `notes`, `ownerId` o `petId`), actualiza `endAt`, `updatedBy` y `updatedAt`, registra una entrada `RESCHEDULED` en `AppointmentChangeHistory` con valores anteriores/nuevos y retorna HTTP `200 OK`.
 
-2. **Re-validación de solapamiento y pertenencia mascota-propietario al editar (`FR-02.2`, `FR-02.3`)**
+2. **Re-validación de solapamiento, rol de veterinario y pertenencia mascota-propietario al editar (`FR-02.2`, `FR-02.3`)**
    - **Dado** una cita activa `A1` en el tenant `T1`
-   - **Cuando** se intenta reprogramar `A1` a un rango horario ocupado por otra cita `A2` del mismo veterinario, o cambiar `petId`/`ownerId` hacia una combinación donde la mascota no pertenece al propietario
-   - **Entonces** el sistema rechaza la actualización con HTTP `409 Conflict` (`APPOINTMENT_OVERLAP` o `PET_OWNER_MISMATCH`) localizado según `Accept-Language` y no altera la cita ni genera entradas de historial.
+   - **Cuando** se intenta reprogramar `A1` a un rango horario ocupado por otra cita `A2` (`SCHEDULED`, `CONFIRMED` o `IN_PROGRESS`) del mismo veterinario, asignar un `veterinarianId` sin rol `VET`, o cambiar `petId`/`ownerId` hacia una combinación donde la mascota no pertenece al propietario
+   - **Entonces** el sistema rechaza la actualización con HTTP `409 Conflict` (`APPOINTMENT_OVERLAP`, `VETERINARIAN_ROLE_INVALID` o `PET_OWNER_MISMATCH`) localizado según `Accept-Language` y no altera la cita ni genera entradas de historial.
 
 3. **Bloqueo de reprogramación en estados terminales (`FR-02.4`, `FR-02.5`)**
    - **Dado** una cita en estado terminal (`COMPLETED`, `CANCELLED` o `NO_SHOW`)
@@ -32,6 +32,6 @@ priority: medium
 
 ## Notas Técnicas
 - **Endpoints**: `PATCH /api/v1/appointments/{appointmentId}`
-- **Roles RBAC**: `ADMIN`, `RECEPTIONIST`, `VET` (ver `OPEN_QUESTION-06` en `prd.md`).
+- **Roles RBAC**: `ADMIN`, `RECEPTIONIST`, `VET` (confirmado en `OPEN_QUESTION-06`).
 - **Namespaces i18n**: `appointments`, `common`
-- **Dependencia de decisión**: Confirmar `OPEN_QUESTION-04` (si reprogramar una cita `CONFIRMED` la mantiene `CONFIRMED` o la revierte a `SCHEDULED`).
+- **Decisiones confirmadas**: `OPEN_QUESTION-04` (reversión `CONFIRMED -> SCHEDULED` al cambiar horario/duración/veterinario y validación de fecha no pasada con tolerancia de 5 min) y `OPEN_QUESTION-05` (`rescheduleReason` opcional).

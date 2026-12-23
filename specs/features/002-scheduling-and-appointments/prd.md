@@ -2,10 +2,10 @@
 
 - **ID**: `002-scheduling-and-appointments`
 - **Módulo**: `MOD-02` (Prioridad MVP)
-- **Estado**: `draft`
+- **Estado**: `ready`
 - **Contrato asociado**: [`contracts/openapi.yaml`](./contracts/openapi.yaml)
 - **Intake de origen**: [`specs/features/_incoming/002-scheduling-and-appointments.md`](../_incoming/002-scheduling-and-appointments.md)
-- **Dependencia de dominio**: [`001-owners-and-pets`](../001-owners-and-pets/prd.md) (`MOD-01` — entidades `Owner` y `Pet`)
+- **Dependencias de dominio**: [`000-auth-and-tenants`](../000-auth-and-tenants/prd.md) (`MOD-00` — `Tenant` con `timezone` IANA y `User` con `UserRole`), [`001-owners-and-pets`](../001-owners-and-pets/prd.md) (`MOD-01` — entidades `Owner` y `Pet`)
 
 ---
 
@@ -31,9 +31,10 @@ Entregar el segundo módulo vertical del MVP de **VetFlow** (`MOD-02`): gestión
 - Edición/creación de `Owner` o `Pet` desde este módulo (se referencian los endpoints y modelos de `MOD-01`).
 - Implementación de código de aplicación dentro de `packages/` en esta fase de especificación.
 
-### Infraestructura base y alineación con `MOD-01`
-- Se reutilizan `SUPPORTED_LOCALES` (`['es', 'en']`), `DEFAULT_LOCALE = 'es'`, `PaginationQuerySchema`, `PaginationMetaSchema` y `ApiErrorEnvelopeSchema` de `packages/shared`, así como `resolveLocale` en `packages/backend` y `LanguageSwitcher` + `next-intl` en `packages/frontend`.
-- Las referencias a `Owner` (`OwnerSummary`) y `Pet` (`PetSummary`, `PetStatus = ACTIVE`) se alinean con [`001-owners-and-pets/contracts/openapi.yaml`](../001-owners-and-pets/contracts/openapi.yaml). `packages/backend/prisma/schema.prisma` aún no contiene modelos de dominio.
+### Infraestructura base y alineación con `MOD-00` y `MOD-01`
+- Se reutilizan `SUPPORTED_LOCALES` (`['es', 'en']`), `DEFAULT_LOCALE = 'es'`, `PaginationQuerySchema`, `PaginationMetaSchema`, `createPaginatedResponseSchema` y `ApiErrorEnvelopeSchema` de `packages/shared`, así como `resolveLocale` en `packages/backend` y `LanguageSwitcher` + `next-intl` en `packages/frontend`.
+- De [`000-auth-and-tenants`](../000-auth-and-tenants/contracts/openapi.yaml) (`ready`, [`ADR-001`](../../../docs/adr/ADR-001-auth-and-multitenancy.md)) se consumen `BearerAuth` JWT (`JwtClaims`), `UserSummarySchema` (`VeterinarianSummary` `{ id, firstName, lastName }`) y `Tenant.timezone` (IANA válido para cálculo de días/semanas y formato en frontend).
+- De [`001-owners-and-pets`](../001-owners-and-pets/contracts/openapi.yaml) (`ready`) se reutilizan `OwnerSummarySchema` (`OwnerSummary`) y `PetSummarySchema` (`PetSummary`, `PetStatus = ACTIVE`). `packages/backend/prisma/schema.prisma` aún no contiene modelos de dominio.
 
 ---
 
@@ -62,7 +63,7 @@ Entregar el segundo módulo vertical del MVP de **VetFlow** (`MOD-02`): gestión
 | `tenantId` | UUID | Sí | Identificador de la clínica (indexado, derivado del JWT). |
 | `ownerId` | UUID | Sí | Referencia a `Owner` activo (`deletedAt IS NULL`) del mismo `tenantId`. |
 | `petId` | UUID | Sí | Referencia a `Pet` activa (`deletedAt IS NULL` y `status = ACTIVE`) perteneciente a `ownerId`. |
-| `veterinarianId` | UUID | Sí | Referencia al veterinario asignado dentro del mismo `tenantId`. |
+| `veterinarianId` | UUID | Sí | Referencia a un usuario `ACTIVE` (`deletedAt IS NULL`) con rol `VET` dentro del mismo `tenantId`. |
 | `startAt` | DateTime (UTC) | Sí | Fecha y hora de inicio de la cita en UTC (ISO-8601). |
 | `endAt` | DateTime (UTC) | Sí | Fecha y hora de fin calculada (`startAt + durationMinutes`), almacenada/indexada para consultas de solapamiento. |
 | `durationMinutes` | Integer | Sí | Duración en minutos (`5..480`). |
@@ -98,28 +99,36 @@ Entregar el segundo módulo vertical del MVP de **VetFlow** (`MOD-02`): gestión
 
 ## 5. Reglas de negocio
 
-1. **Aislamiento multi-tenant (`BR-01`)**: Toda lectura, filtro o mutación opera estrictamente sobre el `tenantId` del JWT. Intentar referenciar un `appointmentId`, `ownerId`, `petId` o `veterinarianId` de otro tenant responde `404 Not Found`.
-2. **Validación de propiedad y estado activo (`FR-02.2`)**:
+1. **Aislamiento multi-tenant y elegibilidad de veterinario (`BR-01`)**:
+   - Toda lectura, filtro o mutación opera estrictamente sobre el `tenantId` del JWT. Intentar referenciar un `appointmentId`, `ownerId`, `petId` o `veterinarianId` de otro tenant responde `404 Not Found`.
+   - `veterinarianId` debe corresponder a un usuario activo (`status = 'ACTIVE'`, `deletedAt === null`) en el mismo `tenantId` (si no, `404` `VETERINARIAN_NOT_FOUND`) cuyo rol sea exclusivamente `VET` (si tiene rol `ADMIN` o `RECEPTIONIST`, rechazar con `409 Conflict`, `VETERINARIAN_ROLE_INVALID`).
+2. **Validación de propiedad, estado activo y fecha no pasada (`FR-02.1`, `FR-02.2`)**:
    - `ownerId` debe existir en `tenantId` con `deletedAt === null` (si no, `404` `OWNER_NOT_FOUND`).
    - `petId` debe existir en `tenantId` con `deletedAt === null` (si no, `404` `PET_NOT_FOUND`).
    - Si `pet.ownerId !== ownerId`, rechazar con `409 Conflict` (`PET_OWNER_MISMATCH`).
    - Si `pet.status !== 'ACTIVE'`, rechazar con `409 Conflict` (`PET_NOT_ACTIVE`).
+   - Al crear o reprogramar, `startAt` no puede estar en el pasado aplicando una tolerancia de 5 minutos (`startAt >= now() - 5 min`), respondiendo `400 Bad Request` (`VALIDATION_ERROR`) en caso contrario; `durationMinutes` debe estar en `5..480`.
 3. **Prevención de solapamiento por veterinario (`FR-02.3`)**:
    - Dos citas se solapan si comparten `tenantId` y `veterinarianId` y sus intervalos semiabiertos `[startAt, endAt)` se intersecan (`existing.startAt < newEndAt && existing.endAt > newStartAt`). Las citas contiguas (`09:00–09:30` y `09:30–10:00`) **no** se solapan.
    - Al reprogramar, la propia cita editada se excluye de la comprobación.
-   - Las citas en estado `CANCELLED` o `NO_SHOW` no bloquean disponibilidad. (Ver `OPEN_QUESTION-03` sobre `COMPLETED`).
+   - Solo bloquean disponibilidad las citas activas en estado `SCHEDULED`, `CONFIRMED` o `IN_PROGRESS`; las citas `COMPLETED`, `CANCELLED` y `NO_SHOW` **no** bloquean disponibilidad.
    - Cualquier solapamiento responde `409 Conflict` (`APPOINTMENT_OVERLAP`).
 4. **Ciclo de vida y transiciones permitidas (`FR-02.4`)**:
    - `SCHEDULED` -> `CONFIRMED` | `IN_PROGRESS` | `CANCELLED` | `NO_SHOW`
    - `CONFIRMED` -> `IN_PROGRESS` | `CANCELLED` | `NO_SHOW`
    - `IN_PROGRESS` -> `COMPLETED` | `CANCELLED`
    - `COMPLETED`, `CANCELLED`, `NO_SHOW` son estados terminales (ninguna transición saliente permitida; por ejemplo, `CANCELLED` -> `COMPLETED` está estrictamente prohibida).
-   - Toda transición inválida responde `409 Conflict` (`INVALID_APPOINTMENT_TRANSITION`). Ver `OPEN_QUESTION-02`.
+   - Toda transición inválida responde `409 Conflict` (`INVALID_APPOINTMENT_TRANSITION`).
 5. **Reprogramación, cancelación e historial (`FR-02.5`, `BR-03`)**:
    - Pasar a `CANCELLED` exige `cancellationReason` no vacío (`400 Bad Request`, `VALIDATION_ERROR`).
-   - No se puede reprogramar una cita en estado terminal (`COMPLETED`, `CANCELLED`, `NO_SHOW`) (`409 Conflict`, `INVALID_APPOINTMENT_TRANSITION`).
+   - No se puede editar ni reprogramar una cita en estado terminal (`COMPLETED`, `CANCELLED`, `NO_SHOW`) (`409 Conflict`, `INVALID_APPOINTMENT_TRANSITION`).
+   - Al reprogramar `startAt`, `durationMinutes` o `veterinarianId` sobre una cita en estado `CONFIRMED`, su estado revierte automáticamente a `SCHEDULED` (reflejando `previousStatus: 'CONFIRMED'`, `newStatus: 'SCHEDULED'` en el historial). Si solo se modifican `reason`, `notes`, `ownerId` o `petId`, conserva `CONFIRMED`.
+   - `rescheduleReason` es opcional (`<= 500` caracteres).
    - Toda creación, reprogramación, cambio de estado o cancelación genera de forma atómica un registro inmutable en `AppointmentChangeHistory`.
-6. **Paginación estándar**: `GET /api/v1/appointments` y `GET /api/v1/appointments/{appointmentId}/history` usan `?page=1&limit=20` (máx. `100`) y retornan `{ data: [...], meta: { page, limit, total, totalPages } }`.
+6. **Control de acceso basado en roles (RBAC) y paginación estándar**:
+   - Todos los endpoints requieren JWT válido (`BearerAuth`, `401 Unauthorized` si falta o es inválido) y están habilitados para `ADMIN`, `VET` y `RECEPTIONIST` sobre todas las citas del mismo `tenantId`.
+   - `GET /api/v1/appointments` y `GET /api/v1/appointments/{appointmentId}/history` usan `?page=1&limit=20` (máx. `100`) y retornan `{ data: [...], meta: { page, limit, total, totalPages } }`.
+   - Todos los timestamps de la API operan en ISO-8601 UTC; el frontend utiliza `Tenant.timezone` para calcular límites diarios/semanales y formatear fechas/horas mediante `Intl.DateTimeFormat`.
 
 ---
 
@@ -148,31 +157,13 @@ Entregar el segundo módulo vertical del MVP de **VetFlow** (`MOD-02`): gestión
 
 ---
 
-## 8. Preguntas Abiertas (`OPEN_QUESTION`)
+## 8. Decisiones Arquitectónicas Resueltas (ex `OPEN_QUESTION`)
 
-> [!IMPORTANT]
-> Las siguientes decisiones requieren confirmación humana antes de pasar este PRD a estado `ready` e iniciar la implementación.
+Todas las preguntas abiertas fueron confirmadas y reflejadas en [`contracts/openapi.yaml`](./contracts/openapi.yaml) y `@vetflow/shared`:
 
-1. **`OPEN_QUESTION-01` (Dependencia de `MOD-01`, `Tenant`/`User`/Veterinarios y elegibilidad de `veterinarianId`)**:
-   - **Contexto**: `MOD-02` referencia `Owner` y `Pet` (`001-owners-and-pets`, actualmente en `draft`) y requiere un `veterinarianId` válido en el mismo tenant, mientras `packages/backend/prisma/schema.prisma` aún no define `Tenant` ni `User`.
-   - **Pregunta**: ¿Deben resolverse primero los modelos `Tenant`/`User` y `001-owners-and-pets` antes de implementar `002-scheduling-and-appointments`? Además, ¿solo usuarios con rol `VET` pueden asignarse como `veterinarianId`, o también un `ADMIN` que atienda consultas?
-
-2. **`OPEN_QUESTION-02` (Transiciones exactas permitidas en el ciclo de vida `FR-02.4`)**:
-   - **Contexto**: `FR-02.4` indica `SCHEDULED -> CONFIRMED -> IN_PROGRESS -> COMPLETED | CANCELLED | NO_SHOW` y prohíbe `CANCELLED -> COMPLETED`.
-   - **Pregunta**: ¿Confirmamos que `SCHEDULED` puede pasar directamente a `IN_PROGRESS` (p. ej., llegada sin confirmación previa), a `CANCELLED` y a `NO_SHOW`, o debe exigirse pasar por `CONFIRMED` antes de `IN_PROGRESS` / `NO_SHOW`? ¿Un estado terminal (`COMPLETED`, `CANCELLED`, `NO_SHOW`) prohíbe cualquier transición y reprogramación posterior?
-
-3. **`OPEN_QUESTION-03` (Comportamiento de citas `COMPLETED` frente a solapamientos `FR-02.3`)**:
-   - **Contexto**: `FR-02.3` impide dos citas activas solapadas para un mismo veterinario; `CANCELLED` y `NO_SHOW` liberan el horario.
-   - **Pregunta**: ¿Las citas en estado `COMPLETED` deben bloquear la creación o reprogramación de otra cita en ese mismo rango horario pasado, o solo bloquean `SCHEDULED`, `CONFIRMED` e `IN_PROGRESS`?
-
-4. **`OPEN_QUESTION-04` (Citas en el pasado y efecto de reprogramar una cita `CONFIRMED`)**:
-   - **Contexto**: `FR-02.1` y `FR-02.5` cubren reserva y reprogramación sin especificar si se permiten fechas pasadas ni si el estado cambia al reprogramar.
-   - **Pregunta**: ¿Debe rechazarse `startAt` en el pasado al crear o reprogramar (`400 VALIDATION_ERROR`), o se permite para carga histórica? Asimismo, al reprogramar `startAt` o `veterinarianId` de una cita `CONFIRMED`, ¿permanece `CONFIRMED` o debe volver automáticamente a `SCHEDULED`?
-
-5. **`OPEN_QUESTION-05` (Zona horaria de clínica, límites de duración y motivo de reprogramación)**:
-   - **Contexto**: Los contratos operan con timestamps UTC (`startAt`, `from`, `to`) y `durationMinutes`.
-   - **Pregunta**: ¿El filtro diario de agenda (`from`, `to`) se evalúa directamente en ISO-8601 UTC enviado por el cliente (usando la zona horaria del navegador/clínica para calcular límites de día), o `Tenant` almacenará una zona horaria IANA propia? ¿Se aprueba el rango `5..480` minutos para `durationMinutes` y que el motivo de reprogramación (`rescheduleReason`) sea opcional?
-
-6. **`OPEN_QUESTION-06` (Alcance de permisos RBAC por rol en agenda)**:
-   - **Contexto**: El intake indica que `RECEPTIONIST`, `VET` o `ADMIN` pueden programar, listar, ver, reprogramar y cancelar citas.
-   - **Pregunta**: ¿Cualquier `VET` puede reprogramar o cancelar citas asignadas a otro veterinario de la misma clínica, o un `VET` solo puede modificar/transicionar sus propias citas mientras `ADMIN` y `RECEPTIONIST` gestionan toda la agenda?
+1. **`OPEN_QUESTION-01` (Resuelta — Dependencias `MOD-00`/`MOD-01` y elegibilidad de `veterinarianId`)**: Con `000-auth-and-tenants` (`ADR-001`) y `001-owners-and-pets` en estado `ready`, `veterinarianId` debe pertenecer al mismo `tenantId` con `status = 'ACTIVE'` y `deletedAt === null` (`404 VETERINARIAN_NOT_FOUND` si no existe o es de otra clínica) y tener rol exclusivamente `VET` (`409 Conflict`, `VETERINARIAN_ROLE_INVALID` para `ADMIN` o `RECEPTIONIST`).
+2. **`OPEN_QUESTION-02` (Resuelta — Matriz de transiciones y estados terminales)**: Se confirma el grafo pragmático (`SCHEDULED -> CONFIRMED | IN_PROGRESS | CANCELLED | NO_SHOW`, `CONFIRMED -> IN_PROGRESS | CANCELLED | NO_SHOW`, `IN_PROGRESS -> COMPLETED | CANCELLED`), siendo `COMPLETED`, `CANCELLED` y `NO_SHOW` estados terminales que impiden cualquier transición o reprogramación posterior (`409 INVALID_APPOINTMENT_TRANSITION`).
+3. **`OPEN_QUESTION-03` (Resuelta — Citas `COMPLETED` frente a solapamientos)**: Solo bloquean disponibilidad las citas activas en estado `SCHEDULED`, `CONFIRMED` o `IN_PROGRESS`. `COMPLETED`, `CANCELLED` y `NO_SHOW` no generan solapamiento.
+4. **`OPEN_QUESTION-04` (Resuelta — Fechas pasadas y reprogramación de cita `CONFIRMED`)**: Se rechaza `startAt` en el pasado al crear o reprogramar (`400 VALIDATION_ERROR`, con tolerancia de reloj de 5 minutos: `startAt >= now() - 5m`). Si se modifica `startAt`, `durationMinutes` o `veterinarianId` de una cita `CONFIRMED`, el estado revierte automáticamente a `SCHEDULED` registrándolo en el historial.
+5. **`OPEN_QUESTION-05` (Resuelta — Zona horaria de clínica, duración y motivo)**: La API opera en ISO-8601 UTC (`startAt`, `endAt`, `from`, `to`) y el frontend aplica `Tenant.timezone` (`MOD-00`) para límites diarios/semanales y formato `Intl.DateTimeFormat`. `durationMinutes` se valida en `5..480` y `rescheduleReason` es opcional (`<= 500` caracteres).
+6. **`OPEN_QUESTION-06` (Resuelta — Permisos RBAC en agenda)**: `ADMIN`, `VET` y `RECEPTIONIST` pueden listar, consultar, crear, reprogramar y transicionar/cancelar cualquier cita dentro de su clínica (`tenantId`).

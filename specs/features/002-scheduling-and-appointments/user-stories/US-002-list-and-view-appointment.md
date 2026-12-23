@@ -28,7 +28,7 @@ priority: high
 3. **Estados explícitos de UI (`loading`, `empty`, `error`) y formato `Intl` (`BR-04`)**
    - **Dado** un usuario visualizando la agenda o el detalle de una cita en español o inglés
    - **Cuando** la consulta está cargando, no existen citas para los filtros aplicados o falla la petición, o cuando alterna el `LanguageSwitcher`
-   - **Entonces** la UI muestra estados internacionalizados de `loading`, `empty` y `error` sin textos codificados, traduce las insignias de `AppointmentStatus` (`Programada`/`Scheduled`, `Confirmada`/`Confirmed`, etc.) y formatea fechas, horas y duraciones con `Intl.DateTimeFormat` e `Intl.NumberFormat` según el locale activo.
+   - **Entonces** la UI muestra estados internacionalizados de `loading`, `empty` y `error` sin textos codificados, traduce las insignias de `AppointmentStatus` (`Programada`/`Scheduled`, `Confirmada`/`Confirmed`, etc.) y formatea fechas, horas y duraciones con `Intl.DateTimeFormat` (usando `Tenant.timezone` de `MOD-00`) e `Intl.NumberFormat` según el locale activo.
 
 ## Notas Técnicas
 - **Endpoints**: `GET /api/v1/appointments`, `GET /api/v1/appointments/{appointmentId}`

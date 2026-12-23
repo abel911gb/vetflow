@@ -32,6 +32,6 @@ priority: high
 
 ## Notas Técnicas
 - **Endpoints**: `PATCH /api/v1/appointments/{appointmentId}/status`
-- **Roles RBAC**: `ADMIN`, `VET`, `RECEPTIONIST` (ver `OPEN_QUESTION-02` y `OPEN_QUESTION-06` en `prd.md`).
+- **Roles RBAC**: `ADMIN`, `VET`, `RECEPTIONIST` (confirmado en `OPEN_QUESTION-06`).
 - **Namespaces i18n**: `appointments`, `common`
-- **Estados terminales**: `COMPLETED`, `CANCELLED`, `NO_SHOW`.
+- **Estados terminales**: `COMPLETED`, `CANCELLED`, `NO_SHOW` (`OPEN_QUESTION-02` y `OPEN_QUESTION-03` confirmadas).

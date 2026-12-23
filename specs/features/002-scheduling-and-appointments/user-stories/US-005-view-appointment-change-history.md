@@ -34,4 +34,4 @@ priority: medium
 - **Endpoints**: `GET /api/v1/appointments/{appointmentId}/history`
 - **Roles RBAC**: `ADMIN`, `VET`, `RECEPTIONIST`
 - **Namespaces i18n**: `appointments`, `common`
-- **Inmutabilidad**: Los registros de `AppointmentChangeHistory` son de solo inserción (`append-only`).
+- **Inmutabilidad**: Los registros de `AppointmentChangeHistory` son de solo inserción (`append-only`), incluyendo transiciones automáticas `CONFIRMED -> SCHEDULED` tras reprogramación.
