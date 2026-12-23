@@ -39,4 +39,5 @@ priority: high
 - **Endpoints**: `POST /api/v1/pets`, `GET /api/v1/pets`, `GET /api/v1/pets/{petId}`
 - **Roles RBAC**: `ADMIN`, `RECEPTIONIST`, `VET`
 - **Namespaces i18n**: `pets`, `owners`, `common`
-- **Validaciones adicionales**: `estimatedBirthDate <= today (UTC)`, `weightKg > 0`.
+- **Validaciones adicionales**: `estimatedBirthDate <= today (UTC)`, `weightKg > 0`, `microchipNumber` normalizado con `trim()` y único por `tenantId` entre mascotas no eliminadas (`WHERE deleted_at IS NULL`).
+- **Decisiones confirmadas**: `OPEN_QUESTION-04` (índice único parcial de microchip) y `OPEN_QUESTION-06` (relación `1:N` `Pet.ownerId` y catálogo `PetSpecies`).

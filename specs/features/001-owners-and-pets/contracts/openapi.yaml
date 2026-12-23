@@ -1,10 +1,11 @@
 openapi: 3.1.0
 info:
   title: VetFlow — Owners & Pets API (MOD-01)
-  version: 0.1.0
+  version: 1.0.0
   description: >
-    Draft OpenAPI 3.1 contract for VetFlow Module 01 (Owners & Pets Management).
-    All endpoints enforce multi-tenant isolation via JWT session context (tenantId is never accepted in payloads)
+    Validated OpenAPI 3.1 contract for VetFlow Module 01 (Owners & Pets Management).
+    All endpoints enforce multi-tenant isolation via MOD-00 JWT BearerAuth context
+    (userId, tenantId, role, locale; tenantId is never accepted in payloads)
     and localize error messages according to the Accept-Language header ('es' | 'en', default 'es').
 servers:
   - url: /api/v1
@@ -26,7 +27,7 @@ paths:
     get:
       tags: [Owners]
       operationId: listOwners
-      summary: List paginated active owners for the authenticated clinic
+      summary: List paginated active owners for the authenticated clinic (ADMIN, VET, RECEPTIONIST)
       parameters:
         - $ref: '#/components/parameters/AcceptLanguageHeader'
         - $ref: '#/components/parameters/PageQuery'
@@ -50,15 +51,13 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
-        '403':
-          $ref: '#/components/responses/ForbiddenError'
         '500':
           $ref: '#/components/responses/InternalError'
 
     post:
       tags: [Owners]
       operationId: createOwner
-      summary: Create a new pet owner in the authenticated clinic
+      summary: Create a new pet owner in the authenticated clinic (ADMIN, VET, RECEPTIONIST)
       parameters:
         - $ref: '#/components/parameters/AcceptLanguageHeader'
       requestBody:
@@ -78,8 +77,6 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
-        '403':
-          $ref: '#/components/responses/ForbiddenError'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -90,7 +87,7 @@ paths:
     get:
       tags: [Owners]
       operationId: getOwnerById
-      summary: Get an active owner profile by ID including linked pets summary
+      summary: Get an active owner profile by ID including linked pets summary (ADMIN, VET, RECEPTIONIST)
       responses:
         '200':
           description: Owner details retrieved successfully
@@ -102,17 +99,15 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
-        '403':
-          $ref: '#/components/responses/ForbiddenError'
         '404':
-          $ref: '#/components/responses/NotFoundError'
+          $ref: '#/components/responses/OwnerNotFoundError'
         '500':
           $ref: '#/components/responses/InternalError'
 
     patch:
       tags: [Owners]
       operationId: updateOwner
-      summary: Partially update an active owner
+      summary: Partially update an active owner (ADMIN, VET, RECEPTIONIST)
       requestBody:
         required: true
         content:
@@ -130,17 +125,15 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
-        '403':
-          $ref: '#/components/responses/ForbiddenError'
         '404':
-          $ref: '#/components/responses/NotFoundError'
+          $ref: '#/components/responses/OwnerNotFoundError'
         '500':
           $ref: '#/components/responses/InternalError'
 
     delete:
       tags: [Owners]
       operationId: softDeleteOwner
-      summary: Soft-delete an owner (sets deletedAt without physical deletion)
+      summary: Soft-delete an owner (ADMIN, RECEPTIONIST only; blocked if owner has ACTIVE non-deleted pets)
       responses:
         '204':
           description: Owner soft-deleted successfully
@@ -151,9 +144,9 @@ paths:
         '403':
           $ref: '#/components/responses/ForbiddenError'
         '404':
-          $ref: '#/components/responses/NotFoundError'
+          $ref: '#/components/responses/OwnerNotFoundError'
         '409':
-          $ref: '#/components/responses/ConflictError'
+          $ref: '#/components/responses/OwnerHasActivePetsConflictError'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -161,7 +154,7 @@ paths:
     get:
       tags: [Pets]
       operationId: listPets
-      summary: List paginated non-deleted pets for the authenticated clinic
+      summary: List paginated non-deleted pets for the authenticated clinic (ADMIN, VET, RECEPTIONIST)
       parameters:
         - $ref: '#/components/parameters/AcceptLanguageHeader'
         - $ref: '#/components/parameters/PageQuery'
@@ -198,15 +191,13 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
-        '403':
-          $ref: '#/components/responses/ForbiddenError'
         '500':
           $ref: '#/components/responses/InternalError'
 
     post:
       tags: [Pets]
       operationId: createPet
-      summary: Register a new pet linked to an active owner in the authenticated clinic
+      summary: Register a new pet linked to an active owner in the authenticated clinic (ADMIN, VET, RECEPTIONIST)
       parameters:
         - $ref: '#/components/parameters/AcceptLanguageHeader'
       requestBody:
@@ -226,12 +217,10 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
-        '403':
-          $ref: '#/components/responses/ForbiddenError'
         '404':
-          $ref: '#/components/responses/NotFoundError'
+          $ref: '#/components/responses/OwnerNotFoundError'
         '409':
-          $ref: '#/components/responses/ConflictError'
+          $ref: '#/components/responses/MicrochipConflictError'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -242,7 +231,7 @@ paths:
     get:
       tags: [Pets]
       operationId: getPetById
-      summary: Get a non-deleted pet by ID
+      summary: Get a non-deleted pet by ID (ADMIN, VET, RECEPTIONIST)
       responses:
         '200':
           description: Pet retrieved successfully
@@ -254,17 +243,15 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
-        '403':
-          $ref: '#/components/responses/ForbiddenError'
         '404':
-          $ref: '#/components/responses/NotFoundError'
+          $ref: '#/components/responses/PetNotFoundError'
         '500':
           $ref: '#/components/responses/InternalError'
 
     patch:
       tags: [Pets]
       operationId: updatePet
-      summary: Partially update a non-deleted pet
+      summary: Partially update a non-deleted pet (ADMIN, VET, RECEPTIONIST)
       requestBody:
         required: true
         content:
@@ -282,19 +269,17 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
-        '403':
-          $ref: '#/components/responses/ForbiddenError'
         '404':
-          $ref: '#/components/responses/NotFoundError'
+          $ref: '#/components/responses/OwnerOrPetNotFoundError'
         '409':
-          $ref: '#/components/responses/ConflictError'
+          $ref: '#/components/responses/MicrochipConflictError'
         '500':
           $ref: '#/components/responses/InternalError'
 
     delete:
       tags: [Pets]
       operationId: softDeletePet
-      summary: Soft-delete a pet (sets deletedAt without physical deletion)
+      summary: Soft-delete a pet (ADMIN, RECEPTIONIST only; frees microchipNumber for future active pets)
       responses:
         '204':
           description: Pet soft-deleted successfully
@@ -305,7 +290,7 @@ paths:
         '403':
           $ref: '#/components/responses/ForbiddenError'
         '404':
-          $ref: '#/components/responses/NotFoundError'
+          $ref: '#/components/responses/PetNotFoundError'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -313,7 +298,7 @@ paths:
     get:
       tags: [Search]
       operationId: unifiedSearch
-      summary: Unified paginated search across pet name, microchip, owner full name, and phone
+      summary: Unified paginated search across pet name, microchip, owner full name, and phone (ADMIN, VET, RECEPTIONIST)
       parameters:
         - $ref: '#/components/parameters/AcceptLanguageHeader'
         - name: q
@@ -337,8 +322,6 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
-        '403':
-          $ref: '#/components/responses/ForbiddenError'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -355,11 +338,11 @@ components:
       name: Accept-Language
       in: header
       required: false
-      description: Preferred response language for localized error messages ('es' or 'en'). Defaults to 'es'.
+      description: BCP-47 preferred response language for localized error messages (resolved to 'es' or 'en'; defaults to 'es').
       schema:
         type: string
-        enum: [es, en]
         default: es
+        example: es
     PageQuery:
       name: page
       in: query
@@ -441,15 +424,19 @@ components:
           maxLength: 100
         phone:
           type: string
-          minLength: 1
+          minLength: 6
           maxLength: 30
+          pattern: '^[+]?[\d\s().-]{6,30}$'
+          description: Contact phone number containing at least 6 digits.
         email:
           type: ['string', 'null']
           format: email
           maxLength: 255
+          description: Optional non-unique email normalized to lowercase.
         nationalId:
           type: ['string', 'null']
           maxLength: 50
+          description: Optional non-unique national ID document.
         address:
           type: ['string', 'null']
           maxLength: 500
@@ -497,20 +484,25 @@ components:
           maxLength: 100
         phone:
           type: string
-          minLength: 1
+          minLength: 6
           maxLength: 30
+          pattern: '^[+]?[\d\s().-]{6,30}$'
+          description: Contact phone number containing at least 6 digits.
         email:
           type: ['string', 'null']
           format: email
           maxLength: 255
+          description: Optional non-unique email normalized to lowercase.
         nationalId:
           type: ['string', 'null']
           maxLength: 50
+          description: Optional non-unique national ID document.
         address:
           type: ['string', 'null']
           maxLength: 500
         preferredLocale:
           $ref: '#/components/schemas/SupportedLocale'
+          default: es
 
     UpdateOwnerRequest:
       type: object
@@ -527,15 +519,19 @@ components:
           maxLength: 100
         phone:
           type: string
-          minLength: 1
+          minLength: 6
           maxLength: 30
+          pattern: '^[+]?[\d\s().-]{6,30}$'
+          description: Contact phone number containing at least 6 digits.
         email:
           type: ['string', 'null']
           format: email
           maxLength: 255
+          description: Optional non-unique email normalized to lowercase.
         nationalId:
           type: ['string', 'null']
           maxLength: 50
+          description: Optional non-unique national ID document.
         address:
           type: ['string', 'null']
           maxLength: 500
@@ -575,6 +571,9 @@ components:
           type: string
         phone:
           type: string
+          minLength: 6
+          maxLength: 30
+          pattern: '^[+]?[\d\s().-]{6,30}$'
         preferredLocale:
           $ref: '#/components/schemas/SupportedLocale'
 
@@ -616,6 +615,7 @@ components:
         estimatedBirthDate:
           type: ['string', 'null']
           format: date
+          description: Estimated birth date (YYYY-MM-DD); must not be in the future (UTC).
         weightKg:
           type: ['number', 'null']
           exclusiveMinimum: 0
@@ -625,6 +625,7 @@ components:
         microchipNumber:
           type: ['string', 'null']
           maxLength: 64
+          description: Trimmed microchip number, unique per tenant among non-deleted pets (deletedAt IS NULL).
         status:
           $ref: '#/components/schemas/PetStatus'
         createdBy:
@@ -671,9 +672,11 @@ components:
           maxLength: 100
         sex:
           $ref: '#/components/schemas/PetSex'
+          default: UNKNOWN
         estimatedBirthDate:
           type: ['string', 'null']
           format: date
+          description: Estimated birth date (YYYY-MM-DD); must not be in the future (UTC).
         weightKg:
           type: ['number', 'null']
           exclusiveMinimum: 0
@@ -683,8 +686,10 @@ components:
         microchipNumber:
           type: ['string', 'null']
           maxLength: 64
+          description: Trimmed microchip number, unique per tenant among non-deleted pets (deletedAt IS NULL).
         status:
           $ref: '#/components/schemas/PetStatus'
+          default: ACTIVE
 
     UpdatePetRequest:
       type: object
@@ -708,6 +713,7 @@ components:
         estimatedBirthDate:
           type: ['string', 'null']
           format: date
+          description: Estimated birth date (YYYY-MM-DD); must not be in the future (UTC).
         weightKg:
           type: ['number', 'null']
           exclusiveMinimum: 0
@@ -717,6 +723,7 @@ components:
         microchipNumber:
           type: ['string', 'null']
           maxLength: 64
+          description: Trimmed microchip number, unique per tenant among non-deleted pets (deletedAt IS NULL).
         status:
           $ref: '#/components/schemas/PetStatus'
 
@@ -840,7 +847,10 @@ components:
           properties:
             code:
               type: string
-              description: Stable English SCREAMING_SNAKE_CASE error code (e.g., VALIDATION_ERROR, OWNER_NOT_FOUND, PET_NOT_FOUND, MICROCHIP_ALREADY_EXISTS, OWNER_HAS_ACTIVE_PETS).
+              description: >
+                Stable English SCREAMING_SNAKE_CASE error code (VALIDATION_ERROR, UNAUTHORIZED,
+                FORBIDDEN, OWNER_NOT_FOUND, PET_NOT_FOUND, MICROCHIP_ALREADY_EXISTS,
+                OWNER_HAS_ACTIVE_PETS, INTERNAL_ERROR).
             message:
               type: string
               description: Localized human-readable error message matching Accept-Language.
@@ -876,7 +886,7 @@ components:
               message: Se requiere autenticación válida.
               details: []
     ForbiddenError:
-      description: Authenticated user lacks required role
+      description: Authenticated user lacks required RBAC role (ADMIN or RECEPTIONIST required for soft-delete)
       content:
         application/json:
           schema:
@@ -886,8 +896,8 @@ components:
               code: FORBIDDEN
               message: No tienes permisos para realizar esta acción.
               details: []
-    NotFoundError:
-      description: Resource not found or belongs to another tenant
+    OwnerNotFoundError:
+      description: Owner not found, soft-deleted, or belongs to another tenant
       content:
         application/json:
           schema:
@@ -897,8 +907,40 @@ components:
               code: OWNER_NOT_FOUND
               message: No se encontró el propietario solicitado.
               details: []
-    ConflictError:
-      description: Domain conflict (e.g., MICROCHIP_ALREADY_EXISTS or OWNER_HAS_ACTIVE_PETS)
+    PetNotFoundError:
+      description: Pet not found, soft-deleted, or belongs to another tenant
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: PET_NOT_FOUND
+              message: No se encontró la mascota solicitada.
+              details: []
+    OwnerOrPetNotFoundError:
+      description: Pet or target owner not found, soft-deleted, or belongs to another tenant
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          examples:
+            petNotFound:
+              summary: Pet not found
+              value:
+                error:
+                  code: PET_NOT_FOUND
+                  message: No se encontró la mascota solicitada.
+                  details: []
+            ownerNotFound:
+              summary: Target owner not found
+              value:
+                error:
+                  code: OWNER_NOT_FOUND
+                  message: No se encontró el propietario solicitado.
+                  details: []
+    MicrochipConflictError:
+      description: Microchip number already in use by another non-deleted pet in this clinic
       content:
         application/json:
           schema:
@@ -911,6 +953,17 @@ components:
                 - field: microchipNumber
                   message: El número de microchip ya está en uso.
                   code: MICROCHIP_ALREADY_EXISTS
+    OwnerHasActivePetsConflictError:
+      description: Cannot soft-delete an owner that still has ACTIVE non-deleted pets
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          example:
+            error:
+              code: OWNER_HAS_ACTIVE_PETS
+              message: No se puede archivar un propietario que aún tiene mascotas activas.
+              details: []
     InternalError:
       description: Unexpected server error
       content:
