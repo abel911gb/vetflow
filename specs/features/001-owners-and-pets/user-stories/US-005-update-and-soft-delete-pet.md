@@ -25,13 +25,13 @@ priority: medium
    - **Cuando** se intenta actualizar su `ownerId` a un propietario inexistente/inactivo o asignar un `microchipNumber` ya usado por otra mascota `P2` del mismo tenant `T1`
    - **Entonces** el sistema responde `404 Not Found` (`OWNER_NOT_FOUND`) o `409 Conflict` (`MICROCHIP_ALREADY_EXISTS`) respectivamente, con mensaje localizado según `Accept-Language`.
 
-3. **Borrado lógico (`Soft Delete`) de mascota**
+3. **Borrado lógico (`Soft Delete`) de mascota y restricción RBAC**
    - **Dado** una mascota `P1` existente en el tenant `T1`
-   - **Cuando** el usuario confirma su archivado en la UI o llama a `DELETE /api/v1/pets/{petId}`
-   - **Entonces** el sistema marca `deletedAt` y `updatedBy`, responde HTTP `204 No Content`, excluye a `P1` de `GET /api/v1/pets` y de la búsqueda unificada, y devuelve `404 Not Found` (`PET_NOT_FOUND`) ante consultas posteriores sobre ese `petId`.
+   - **Cuando** un usuario `ADMIN` o `RECEPTIONIST` confirma su archivado en la UI o llama a `DELETE /api/v1/pets/{petId}` (o un `VET` intenta ejecutar `DELETE`)
+   - **Entonces** para `ADMIN`/`RECEPTIONIST` el sistema marca `deletedAt` y `updatedBy`, responde HTTP `204 No Content`, excluye a `P1` de `GET /api/v1/pets` y de la búsqueda unificada, libera su `microchipNumber` para nuevas altas válidas en `T1` y devuelve `404 Not Found` (`PET_NOT_FOUND`) ante consultas posteriores sobre ese `petId`; para `VET` responde `403 Forbidden` (`FORBIDDEN`).
 
 ## Notas Técnicas
 - **Endpoints**: `PATCH /api/v1/pets/{petId}`, `DELETE /api/v1/pets/{petId}`
-- **Roles RBAC**: `ADMIN`, `RECEPTIONIST`, `VET` (ver `OPEN_QUESTION-02` en `prd.md`).
+- **Roles RBAC**: `PATCH`: `ADMIN`, `RECEPTIONIST`, `VET`; `DELETE`: únicamente `ADMIN` y `RECEPTIONIST` (`403 FORBIDDEN` para `VET`).
 - **Namespaces i18n**: `pets`, `common`
-- **Dependencia de decisión**: Confirmar `OPEN_QUESTION-04` sobre si el `microchipNumber` de una mascota archivada queda liberado o bloqueado.
+- **Decisiones confirmadas**: `OPEN_QUESTION-02` (RBAC de `DELETE`) y `OPEN_QUESTION-04` (unicidad parcial de `microchipNumber` sobre `deletedAt IS NULL`).

@@ -37,6 +37,6 @@ priority: high
 
 ## Notas Técnicas
 - **Endpoints**: `POST /api/v1/owners`
-- **Roles RBAC**: `ADMIN`, `RECEPTIONIST`, `VET` (ver `OPEN_QUESTION-02` en `prd.md`).
+- **Roles RBAC**: `ADMIN`, `RECEPTIONIST`, `VET` (confirmado en `OPEN_QUESTION-02`).
 - **Namespaces i18n**: `owners`, `common`.
-- **Contratos compartidos**: Definir `CreateOwnerSchema`, `OwnerSchema` y `SupportedLocale` en `@vetflow/shared`.
+- **Contratos compartidos**: Reutilizar `SupportedLocaleSchema` y `NormalizedEmailSchema` de `000`, y definir `CreateOwnerRequestSchema`, `OwnerSchema` y `PHONE_REGEX` en `@vetflow/shared`.
