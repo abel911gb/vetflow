@@ -1,12 +1,15 @@
 openapi: 3.1.0
 info:
   title: VetFlow — Medical Records & Clinical Reports API (MOD-03)
-  version: 0.1.0
+  version: 1.0.0
   description: >
-    Draft OpenAPI 3.1 contract for VetFlow Module 03 (Medical Records & Clinical Reports).
-    All endpoints enforce multi-tenant isolation via JWT session context (tenantId is never accepted in payloads),
-    enforce strict clinical immutability once a medical record is SIGNED (allowing only timestamped, authored addendums),
-    provide a chronological pet clinical timeline, and localize error messages according to Accept-Language ('es' | 'en', default 'es').
+    Validated OpenAPI 3.1 contract for VetFlow Module 03 (Medical Records & Clinical Reports).
+    All endpoints enforce multi-tenant isolation via MOD-00 JWT BearerAuth context
+    (userId, tenantId, role, locale; tenantId is never accepted in payloads),
+    validate non-deleted Pet (MOD-01) and optional 1:1 eligible Appointment (MOD-02; excludes CANCELLED/NO_SHOW),
+    enforce RBAC (VET/ADMIN full access; RECEPTIONIST read-only with internalNotes redacted to null),
+    enforce strict clinical immutability once SIGNED (requiring anamnesis + >=1 diagnosis or treatment to sign),
+    and localize error messages according to Accept-Language ('es' | 'en', default 'es').
 servers:
   - url: /api/v1
     description: VetFlow REST API v1
@@ -27,7 +30,7 @@ paths:
     get:
       tags: [MedicalRecords]
       operationId: listMedicalRecords
-      summary: List paginated medical records for the authenticated clinic
+      summary: List paginated medical records for the authenticated clinic (VET, ADMIN; RECEPTIONIST read-only with internalNotes=null)
       parameters:
         - $ref: '#/components/parameters/AcceptLanguageHeader'
         - $ref: '#/components/parameters/PageQuery'
@@ -75,7 +78,7 @@ paths:
         - name: to
           in: query
           required: false
-          description: Filter records with visitDate <= to (ISO-8601 UTC date-time).
+          description: Filter records with visitDate <= to (ISO-8601 UTC date-time; must be >= from).
           schema:
             type: string
             format: date-time
@@ -90,15 +93,13 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
-        '403':
-          $ref: '#/components/responses/ForbiddenError'
         '500':
           $ref: '#/components/responses/InternalError'
 
     post:
       tags: [MedicalRecords]
       operationId: createMedicalRecord
-      summary: Create a new DRAFT medical record linked to a pet and optionally an appointment
+      summary: Create a new DRAFT medical record linked to a non-deleted pet and optionally an eligible 1:1 appointment (VET, ADMIN only)
       parameters:
         - $ref: '#/components/parameters/AcceptLanguageHeader'
       requestBody:
@@ -121,9 +122,9 @@ paths:
         '403':
           $ref: '#/components/responses/ForbiddenError'
         '404':
-          $ref: '#/components/responses/NotFoundError'
+          $ref: '#/components/responses/PetOrAppointmentNotFoundError'
         '409':
-          $ref: '#/components/responses/AppointmentMismatchError'
+          $ref: '#/components/responses/CreateMedicalRecordConflictError'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -134,7 +135,7 @@ paths:
     get:
       tags: [MedicalRecords]
       operationId: getMedicalRecordById
-      summary: Get full medical record details including diagnoses, treatments, and addendums
+      summary: Get full medical record details (VET, ADMIN; RECEPTIONIST read-only with internalNotes=null)
       responses:
         '200':
           description: Medical record retrieved successfully
@@ -146,17 +147,15 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
-        '403':
-          $ref: '#/components/responses/ForbiddenError'
         '404':
-          $ref: '#/components/responses/NotFoundError'
+          $ref: '#/components/responses/MedicalRecordNotFoundError'
         '500':
           $ref: '#/components/responses/InternalError'
 
     patch:
       tags: [MedicalRecords]
       operationId: updateDraftMedicalRecord
-      summary: Update a DRAFT medical record (rejected with 409 MEDICAL_RECORD_IMMUTABLE once SIGNED)
+      summary: Update a DRAFT medical record (VET, ADMIN only; rejected with 409 MEDICAL_RECORD_IMMUTABLE once SIGNED)
       requestBody:
         required: true
         content:
@@ -177,7 +176,7 @@ paths:
         '403':
           $ref: '#/components/responses/ForbiddenError'
         '404':
-          $ref: '#/components/responses/NotFoundError'
+          $ref: '#/components/responses/RecordOrAppointmentNotFoundError'
         '409':
           $ref: '#/components/responses/ClinicalConflictError'
         '500':
@@ -186,7 +185,7 @@ paths:
     delete:
       tags: [MedicalRecords]
       operationId: deleteDraftMedicalRecord
-      summary: Discard a DRAFT medical record (rejected with 409 MEDICAL_RECORD_IMMUTABLE once SIGNED)
+      summary: Physically discard a DRAFT medical record (VET, ADMIN only; rejected with 409 MEDICAL_RECORD_IMMUTABLE once SIGNED)
       responses:
         '204':
           description: Draft medical record discarded successfully
@@ -197,7 +196,7 @@ paths:
         '403':
           $ref: '#/components/responses/ForbiddenError'
         '404':
-          $ref: '#/components/responses/NotFoundError'
+          $ref: '#/components/responses/MedicalRecordNotFoundError'
         '409':
           $ref: '#/components/responses/ImmutabilityError'
         '500':
@@ -210,7 +209,7 @@ paths:
     post:
       tags: [MedicalRecords]
       operationId: signMedicalRecord
-      summary: Finalize and lock a DRAFT medical record as SIGNED (irreversible)
+      summary: Finalize and lock a DRAFT medical record as SIGNED (VET, ADMIN only; requires non-empty anamnesis and >=1 diagnosis or treatment)
       responses:
         '200':
           description: Medical record finalized and signed successfully
@@ -225,9 +224,9 @@ paths:
         '403':
           $ref: '#/components/responses/ForbiddenError'
         '404':
-          $ref: '#/components/responses/NotFoundError'
+          $ref: '#/components/responses/MedicalRecordNotFoundError'
         '409':
-          $ref: '#/components/responses/ImmutabilityError'
+          $ref: '#/components/responses/SignConflictError'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -238,7 +237,7 @@ paths:
     get:
       tags: [Addendums]
       operationId: listMedicalRecordAddendums
-      summary: List paginated immutable addendums for a medical record
+      summary: List paginated immutable addendums for a medical record (VET, ADMIN, RECEPTIONIST)
       parameters:
         - $ref: '#/components/parameters/PageQuery'
         - $ref: '#/components/parameters/LimitQuery'
@@ -253,17 +252,15 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
-        '403':
-          $ref: '#/components/responses/ForbiddenError'
         '404':
-          $ref: '#/components/responses/NotFoundError'
+          $ref: '#/components/responses/MedicalRecordNotFoundError'
         '500':
           $ref: '#/components/responses/InternalError'
 
     post:
       tags: [Addendums]
       operationId: createMedicalRecordAddendum
-      summary: Append a timestamped, authored addendum to a SIGNED medical record
+      summary: Append a timestamped, authored addendum to a SIGNED medical record (VET, ADMIN only)
       requestBody:
         required: true
         content:
@@ -284,7 +281,7 @@ paths:
         '403':
           $ref: '#/components/responses/ForbiddenError'
         '404':
-          $ref: '#/components/responses/NotFoundError'
+          $ref: '#/components/responses/MedicalRecordNotFoundError'
         '409':
           $ref: '#/components/responses/AddendumConflictError'
         '500':
@@ -297,7 +294,7 @@ paths:
     get:
       tags: [ClinicalTimeline]
       operationId: getPetMedicalTimeline
-      summary: Get paginated chronological clinical timeline (visits, vaccinations, treatments, addendums) for a pet
+      summary: Get paginated clinical timeline (visitDate DESC; includes SIGNED and DRAFT by default; RECEPTIONIST read-only with internalNotes=null)
       parameters:
         - $ref: '#/components/parameters/PageQuery'
         - $ref: '#/components/parameters/LimitQuery'
@@ -315,7 +312,7 @@ paths:
             $ref: '#/components/schemas/MedicalRecordStatus'
       responses:
         '200':
-          description: Paginated chronological pet clinical timeline
+          description: Paginated pet clinical timeline ordered by visitDate descending
           content:
             application/json:
               schema:
@@ -324,10 +321,8 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
-        '403':
-          $ref: '#/components/responses/ForbiddenError'
         '404':
-          $ref: '#/components/responses/NotFoundError'
+          $ref: '#/components/responses/PetNotFoundError'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -344,11 +339,11 @@ components:
       name: Accept-Language
       in: header
       required: false
-      description: Preferred response language for localized error messages ('es' or 'en'). Defaults to 'es'.
+      description: BCP-47 preferred response language for localized error messages (resolved to 'es' or 'en'; defaults to 'es').
       schema:
         type: string
-        enum: [es, en]
         default: es
+        example: es
     PageQuery:
       name: page
       in: query
@@ -710,6 +705,7 @@ components:
           format: date-time
         recordType:
           $ref: '#/components/schemas/MedicalRecordType'
+          default: CONSULTATION
         anamnesis:
           type: string
           minLength: 1
@@ -855,9 +851,11 @@ components:
             code:
               type: string
               description: >
-                Stable English SCREAMING_SNAKE_CASE error code (e.g., VALIDATION_ERROR, UNAUTHORIZED,
+                Stable English SCREAMING_SNAKE_CASE error code (VALIDATION_ERROR, UNAUTHORIZED,
                 FORBIDDEN, MEDICAL_RECORD_NOT_FOUND, PET_NOT_FOUND, APPOINTMENT_NOT_FOUND,
-                APPOINTMENT_PET_MISMATCH, MEDICAL_RECORD_IMMUTABLE, MEDICAL_RECORD_NOT_SIGNED).
+                APPOINTMENT_PET_MISMATCH, APPOINTMENT_ALREADY_HAS_MEDICAL_RECORD,
+                APPOINTMENT_NOT_ELIGIBLE, MEDICAL_RECORD_IMMUTABLE, MEDICAL_RECORD_INCOMPLETE,
+                MEDICAL_RECORD_NOT_SIGNED, INTERNAL_ERROR).
             message:
               type: string
               description: Localized human-readable error message matching Accept-Language.
@@ -903,8 +901,8 @@ components:
               code: FORBIDDEN
               message: No tienes permisos para crear, modificar o firmar registros clínicos.
               details: []
-    NotFoundError:
-      description: Medical record, pet, or appointment not found in the authenticated tenant
+    MedicalRecordNotFoundError:
+      description: Medical record not found in the authenticated tenant
       content:
         application/json:
           schema:
@@ -914,22 +912,98 @@ components:
               code: MEDICAL_RECORD_NOT_FOUND
               message: No se encontró la historia clínica solicitada.
               details: []
-    AppointmentMismatchError:
-      description: Linked appointment does not belong to the specified pet
+    PetNotFoundError:
+      description: Pet not found, soft-deleted, or belongs to another tenant
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ApiErrorEnvelope'
           example:
             error:
-              code: APPOINTMENT_PET_MISMATCH
-              message: La cita indicada no corresponde a la mascota seleccionada.
-              details:
-                - field: appointmentId
-                  message: La cita pertenece a otra mascota.
+              code: PET_NOT_FOUND
+              message: No se encontró la mascota solicitada.
+              details: []
+    PetOrAppointmentNotFoundError:
+      description: Pet or linked appointment not found in the authenticated tenant
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          examples:
+            petNotFound:
+              summary: Pet not found
+              value:
+                error:
+                  code: PET_NOT_FOUND
+                  message: No se encontró la mascota solicitada.
+                  details: []
+            appointmentNotFound:
+              summary: Appointment not found
+              value:
+                error:
+                  code: APPOINTMENT_NOT_FOUND
+                  message: No se encontró la cita solicitada.
+                  details: []
+    RecordOrAppointmentNotFoundError:
+      description: Medical record or linked appointment not found in the authenticated tenant
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          examples:
+            recordNotFound:
+              summary: Medical record not found
+              value:
+                error:
+                  code: MEDICAL_RECORD_NOT_FOUND
+                  message: No se encontró la historia clínica solicitada.
+                  details: []
+            appointmentNotFound:
+              summary: Appointment not found
+              value:
+                error:
+                  code: APPOINTMENT_NOT_FOUND
+                  message: No se encontró la cita solicitada.
+                  details: []
+    CreateMedicalRecordConflictError:
+      description: Appointment belongs to another pet, is CANCELLED/NO_SHOW, or already has a linked medical record
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          examples:
+            appointmentMismatch:
+              summary: Appointment belongs to a different pet
+              value:
+                error:
                   code: APPOINTMENT_PET_MISMATCH
+                  message: La cita indicada no corresponde a la mascota seleccionada.
+                  details:
+                    - field: appointmentId
+                      message: La cita pertenece a otra mascota.
+                      code: APPOINTMENT_PET_MISMATCH
+            appointmentAlreadyLinked:
+              summary: Appointment already linked to another medical record
+              value:
+                error:
+                  code: APPOINTMENT_ALREADY_HAS_MEDICAL_RECORD
+                  message: La cita seleccionada ya tiene una historia clínica asociada.
+                  details:
+                    - field: appointmentId
+                      message: Solo se permite una historia clínica por cita.
+                      code: APPOINTMENT_ALREADY_HAS_MEDICAL_RECORD
+            appointmentNotEligible:
+              summary: Appointment is CANCELLED or NO_SHOW
+              value:
+                error:
+                  code: APPOINTMENT_NOT_ELIGIBLE
+                  message: No se puede asociar una historia clínica a una cita cancelada o marcada como no presentado.
+                  details:
+                    - field: appointmentId
+                      message: Estado de cita no válido para historia clínica.
+                      code: APPOINTMENT_NOT_ELIGIBLE
     ImmutabilityError:
-      description: Medical record is already SIGNED and cannot be modified, deleted, or signed again
+      description: Medical record is already SIGNED and cannot be modified or deleted
       content:
         application/json:
           schema:
@@ -939,8 +1013,29 @@ components:
               code: MEDICAL_RECORD_IMMUTABLE
               message: Una historia clínica firmada es inmutable y no puede modificarse ni eliminarse; añada un anexo.
               details: []
+    SignConflictError:
+      description: Medical record is already SIGNED or lacks minimum clinical completeness to sign
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          examples:
+            immutable:
+              summary: Record is already SIGNED
+              value:
+                error:
+                  code: MEDICAL_RECORD_IMMUTABLE
+                  message: La historia clínica ya se encuentra firmada.
+                  details: []
+            incomplete:
+              summary: Missing at least one Diagnosis or Treatment
+              value:
+                error:
+                  code: MEDICAL_RECORD_INCOMPLETE
+                  message: Para firmar la historia clínica se requiere anamnesis y al menos un diagnóstico o tratamiento.
+                  details: []
     ClinicalConflictError:
-      description: Either the medical record is immutable (SIGNED) or the linked appointment does not belong to the pet
+      description: Medical record is immutable (SIGNED) or linked appointment conflict
       content:
         application/json:
           schema:
@@ -963,6 +1058,26 @@ components:
                     - field: appointmentId
                       message: La cita pertenece a otra mascota.
                       code: APPOINTMENT_PET_MISMATCH
+            appointmentAlreadyLinked:
+              summary: Appointment already linked to another medical record
+              value:
+                error:
+                  code: APPOINTMENT_ALREADY_HAS_MEDICAL_RECORD
+                  message: La cita seleccionada ya tiene una historia clínica asociada.
+                  details:
+                    - field: appointmentId
+                      message: Solo se permite una historia clínica por cita.
+                      code: APPOINTMENT_ALREADY_HAS_MEDICAL_RECORD
+            appointmentNotEligible:
+              summary: Appointment is CANCELLED or NO_SHOW
+              value:
+                error:
+                  code: APPOINTMENT_NOT_ELIGIBLE
+                  message: No se puede asociar una historia clínica a una cita cancelada o marcada como no presentado.
+                  details:
+                    - field: appointmentId
+                      message: Estado de cita no válido para historia clínica.
+                      code: APPOINTMENT_NOT_ELIGIBLE
     AddendumConflictError:
       description: Addendums can only be appended to SIGNED medical records
       content:

@@ -2,10 +2,10 @@
 
 - **ID**: `003-medical-reports`
 - **Módulo**: `MOD-03` (Prioridad MVP)
-- **Estado**: `draft`
+- **Estado**: `ready`
 - **Contrato asociado**: [`contracts/openapi.yaml`](./contracts/openapi.yaml)
 - **Intake de origen**: [`specs/features/_incoming/003-medical-reports.md`](../_incoming/003-medical-reports.md)
-- **Dependencias de dominio**: [`001-owners-and-pets`](../001-owners-and-pets/prd.md) (`MOD-01` — entidad `Pet`), [`002-scheduling-and-appointments`](../002-scheduling-and-appointments/prd.md) (`MOD-02` — vínculo opcional con `Appointment`)
+- **Dependencias de dominio**: [`000-auth-and-tenants`](../000-auth-and-tenants/prd.md) (`MOD-00` — `User` y `BearerAuth`), [`001-owners-and-pets`](../001-owners-and-pets/prd.md) (`MOD-01` — entidad `Pet`), [`002-scheduling-and-appointments`](../002-scheduling-and-appointments/prd.md) (`MOD-02` — vínculo opcional `1:1` con `Appointment`)
 
 ---
 
@@ -31,9 +31,9 @@ Entregar el tercer módulo vertical del MVP de **VetFlow** (`MOD-03`): registro 
 - Edición de datos demográficos de `Owner` o `Pet` desde este módulo (pertenecen a `MOD-01`).
 - Implementación de código de aplicación dentro de `packages/` en esta fase de especificación.
 
-### Infraestructura base y alineación con `MOD-01` / `MOD-02`
+### Infraestructura base y alineación con `MOD-00`, `MOD-01` y `MOD-02`
 - Se reutilizan `SUPPORTED_LOCALES`, `DEFAULT_LOCALE`, `PaginationQuerySchema`, `PaginationMetaSchema` y `ApiErrorEnvelopeSchema` de `packages/shared`, `resolveLocale` en `packages/backend` y `LanguageSwitcher` + `next-intl` en `packages/frontend`.
-- Los resúmenes `PetSummary` (`weightKg` en kilogramos) y `AppointmentSummary` (`AppointmentStatus`) se alinean con [`001-owners-and-pets/contracts/openapi.yaml`](../001-owners-and-pets/contracts/openapi.yaml) y [`002-scheduling-and-appointments/contracts/openapi.yaml`](../002-scheduling-and-appointments/contracts/openapi.yaml). `packages/backend/prisma/schema.prisma` aún no contiene modelos de dominio.
+- De [`000-auth-and-tenants`](../000-auth-and-tenants/contracts/openapi.yaml) (`ready`, [`ADR-001`](../../../docs/adr/ADR-001-auth-and-multitenancy.md)), [`001-owners-and-pets`](../001-owners-and-pets/contracts/openapi.yaml) (`ready`) y [`002-scheduling-and-appointments`](../002-scheduling-and-appointments/contracts/openapi.yaml) (`ready`) se reutilizan directamente en `@vetflow/shared` los esquemas `PetSummarySchema`, `AppointmentSummarySchema` (`AppointmentStatus`) y `VeterinarianSummarySchema` (`UserSummary`). `packages/backend/prisma/schema.prisma` aún no contiene modelos de dominio.
 
 ---
 
@@ -61,7 +61,7 @@ Entregar el tercer módulo vertical del MVP de **VetFlow** (`MOD-03`): registro 
 | `tenantId` | UUID | Sí | Identificador de la clínica (indexado, derivado del JWT). |
 | `petId` | UUID | Sí | Mascota atendida dentro del mismo `tenantId` (`MOD-01`). |
 | `appointmentId` | UUID \| null | No | Cita opcional asociada (`MOD-02`); si se informa, debe pertenecer al mismo `tenantId` y al mismo `petId`. |
-| `veterinarianId` | UUID | Sí | Veterinario responsable de la consulta dentro del mismo `tenantId`. |
+| `veterinarianId` | UUID | Sí | Veterinario/autor responsable de la consulta dentro del mismo `tenantId` (asignado desde `currentUserId` del JWT al crear). |
 | `visitDate` | DateTime (UTC) | Sí | Fecha/hora clínica de la visita (por defecto `now()` UTC al crear). |
 | `recordType` | Enum `MedicalRecordType` | Sí | Valores en inglés: `CONSULTATION`, `VACCINATION`, `SURGERY`, `FOLLOW_UP`, `EMERGENCY`, `OTHER` (por defecto `CONSULTATION`). |
 | `status` | Enum `MedicalRecordStatus` | Sí | Valores en inglés: `DRAFT`, `SIGNED` (por defecto `DRAFT`). |
@@ -111,20 +111,23 @@ Entregar el tercer módulo vertical del MVP de **VetFlow** (`MOD-03`): registro 
 
 ## 5. Reglas de negocio
 
-1. **Aislamiento multi-tenant (`BR-01`)**: Todas las operaciones filtran por el `tenantId` del token JWT. Cualquier referencia a `petId`, `appointmentId`, `recordId` o `veterinarianId` de otro tenant responde `404 Not Found`.
+1. **Aislamiento multi-tenant (`BR-01`)**: Todas las operaciones filtran por el `tenantId` del token JWT. Cualquier referencia a `petId`, `appointmentId` o `recordId` de otro tenant responde `404 Not Found`.
 2. **Coherencia entre `Pet` y `Appointment` (`FR-03.1`)**:
-   - `petId` debe existir en el mismo `tenantId` con `deletedAt === null` (`404` `PET_NOT_FOUND`).
-   - Si se envía `appointmentId`, la cita debe existir en el mismo `tenantId` (`404` `APPOINTMENT_NOT_FOUND`) y corresponder al mismo `petId` (`409 Conflict`, `APPOINTMENT_PET_MISMATCH`). Ver `OPEN_QUESTION-04`.
-3. **Inmutabilidad clínica tras firma (`FR-03.2`)**:
-   - Solo un registro en estado `DRAFT` puede modificarse (`PATCH`) o descartarse (`DELETE`).
-   - Al ejecutar la firma (`POST /api/v1/medical-records/{recordId}/sign`), el estado cambia de forma irreversible de `DRAFT` a `SIGNED`, fijando `signedBy` y `signedAt` UTC.
+   - `petId` debe existir en el mismo `tenantId` con `deletedAt === null` (`404` `PET_NOT_FOUND`), permitiéndose mascotas en estado `ACTIVE`, `DECEASED` o `INACTIVE`.
+   - Si se envía `appointmentId`, la cita debe existir en el mismo `tenantId` (`404` `APPOINTMENT_NOT_FOUND`), pertenecer al mismo `petId` (`409 Conflict`, `APPOINTMENT_PET_MISMATCH`), no estar en estado `CANCELLED` ni `NO_SHOW` (`409 Conflict`, `APPOINTMENT_NOT_ELIGIBLE`) y no tener ya otro `MedicalRecord` vinculado (relación `1:1` opcional, `409 Conflict`, `APPOINTMENT_ALREADY_HAS_MEDICAL_RECORD`).
+3. **Inmutabilidad clínica y completitud mínima tras firma (`FR-03.2`)**:
+   - Solo un registro en estado `DRAFT` puede modificarse (`PATCH`) o descartarse físicamente (`DELETE`).
+   - Al ejecutar la firma (`POST /api/v1/medical-records/{recordId}/sign`), el registro debe estar en `DRAFT`, tener `anamnesis` no vacía y al menos un `Diagnosis` o un `Treatment` (de lo contrario responde `409 Conflict`, `MEDICAL_RECORD_INCOMPLETE`). Al aprobarse, el estado cambia de forma irreversible de `DRAFT` a `SIGNED`, fijando `signedBy` y `signedAt` UTC.
    - Cualquier intento de `PATCH`, `DELETE` o doble firma sobre un registro `SIGNED` responde `409 Conflict` (`MEDICAL_RECORD_IMMUTABLE`).
 4. **Anexos exclusivos de registros firmados (`FR-03.2`)**:
    - Solo se pueden agregar anexos (`Addendum`) cuando `medicalRecord.status === 'SIGNED'`. Si está en `DRAFT`, se responde `409 Conflict` (`MEDICAL_RECORD_NOT_SIGNED`).
    - Cada anexo registra `createdBy` y `createdAt` (UTC) del servidor y es inmutable (no existen endpoints `PATCH` ni `DELETE` de anexos).
 5. **Control de acceso basado en roles (RBAC)**:
-   - `RECEPTIONIST` tiene estrictamente prohibido crear, editar, descartar, firmar o añadir anexos clínicos (`403 Forbidden`, `FORBIDDEN`). Ver `OPEN_QUESTION-02` sobre su alcance de lectura.
-6. **Paginación estándar**: `GET /api/v1/medical-records`, `GET /api/v1/medical-records/{recordId}/addendums` y `GET /api/v1/pets/{petId}/medical-timeline` usan `?page=1&limit=20` (máx. `100`) y retornan `{ data: [...], meta: { page, limit, total, totalPages } }`.
+   - Escritura, edición, descarte, firma y creación de anexos (`POST`, `PATCH`, `DELETE`, `/sign`, `POST .../addendums`) están permitidos exclusivamente para `VET` y `ADMIN`; `RECEPTIONIST` recibe `403 Forbidden` (`FORBIDDEN`).
+   - Lectura (`GET /medical-records`, `GET /medical-records/{recordId}`, `GET /medical-records/{recordId}/addendums`, `GET /pets/{petId}/medical-timeline`) está permitida para `VET`, `ADMIN` y `RECEPTIONIST`, pero cuando el solicitante tiene rol `RECEPTIONIST` el campo `internalNotes` se redacta obligatoriamente a `null`.
+6. **Línea temporal clínica y paginación estándar (`FR-03.3`)**:
+   - `GET /api/v1/pets/{petId}/medical-timeline` incluye por defecto tanto registros `SIGNED` como `DRAFT` (filtrables mediante `?status=` y `?recordType=`), ordenados cronológicamente de más reciente a más antiguo (`visitDate DESC`).
+   - `GET /api/v1/medical-records`, `GET /api/v1/medical-records/{recordId}/addendums` y `GET /api/v1/pets/{petId}/medical-timeline` usan `?page=1&limit=20` (máx. `100`) y retornan `{ data: [...], meta: { page, limit, total, totalPages } }`.
 
 ---
 
@@ -153,31 +156,13 @@ Entregar el tercer módulo vertical del MVP de **VetFlow** (`MOD-03`): registro 
 
 ---
 
-## 8. Preguntas Abiertas (`OPEN_QUESTION`)
+## 8. Decisiones Arquitectónicas Resueltas (ex `OPEN_QUESTION`)
 
-> [!IMPORTANT]
-> Las siguientes decisiones requieren confirmación humana antes de pasar este PRD a estado `ready` e iniciar la implementación.
+Todas las preguntas abiertas fueron confirmadas y reflejadas en [`contracts/openapi.yaml`](./contracts/openapi.yaml) y `@vetflow/shared`:
 
-1. **`OPEN_QUESTION-01` (Dependencia de `MOD-01`, `MOD-02` y Auth/Tenant)**:
-   - **Contexto**: `MOD-03` referencia `Pet` (`001-owners-and-pets`) y opcionalmente `Appointment` (`002-scheduling-and-appointments`), ambos en `draft`, y `schema.prisma` aún no define `Tenant` ni `User`.
-   - **Pregunta**: ¿Confirmamos que la implementación de `MOD-03` comenzará únicamente una vez resuelto el bootstrap de `Tenant`/`User`/JWT y `MOD-01` (y opcionalmente `MOD-02`)?
-
-2. **`OPEN_QUESTION-02` (Alcance exacto de permisos RBAC para `RECEPTIONIST` y `ADMIN`)**:
-   - **Contexto**: `specs/functional-requirements.md` asigna a `ADMIN` acceso completo y a `VET` crear/firmar registros médicos; el intake `003` señala que `RECEPTIONIST` tiene visibilidad de solo lectura o restringida y no puede crear ni firmar diagnósticos/prescripciones.
-   - **Pregunta**: ¿`RECEPTIONIST` puede leer el detalle y la línea temporal de `MedicalRecord` (solo lectura), debe ocultársele el campo `internalNotes`, o debe recibir `403 Forbidden` en todos los endpoints de `MOD-03`? Asimismo, ¿un `ADMIN` que no sea veterinario puede crear/firmar (`SIGNED`) o solo usuarios con rol `VET` pueden firmar un `MedicalRecord`?
-
-3. **`OPEN_QUESTION-03` (Estructura de `Diagnosis`, `Treatment` y vacunaciones sin `MOD-04`)**:
-   - **Contexto**: `FR-03.1` menciona `Diagnosis` y `Treatment`, y `FR-03.3` exige mostrar visitas, vacunaciones y tratamientos en el timeline, mientras `MOD-04` (Inventario/Vacunas) queda en Fase 2.
-   - **Pregunta**: ¿Se aprueba modelar `diagnoses` y `treatments` como colecciones estructuradas dentro de `MedicalRecord` (con `TreatmentCategory`: `MEDICATION`, `VACCINATION`, `PROCEDURE`, `DIET`, `OTHER`) usando texto clínico libre de dosis/producto para evitar dependencia prematura de `MOD-04`?
-
-4. **`OPEN_QUESTION-04` (Mascotas `DECEASED`/`INACTIVE` y unicidad del vínculo con `Appointment`)**:
-   - **Contexto**: Un `MedicalRecord` se asocia a `petId` y opcionalmente a `appointmentId`.
-   - **Pregunta**: ¿Se permite crear un `MedicalRecord` sobre una mascota en estado `DECEASED` o `INACTIVE` (p. ej. informe de defunción o registro tardío) o solo `ACTIVE`? Cuando se envía `appointmentId`, ¿debe garantizarse relación `1:1` (máximo un `MedicalRecord` por cita, devolviendo `409` si ya existe uno) y bloquearse el enlace con citas `CANCELLED` o `NO_SHOW`?
-
-5. **`OPEN_QUESTION-05` (Completitud mínima al firmar `SIGNED` y eliminación de `DRAFT`)**:
-   - **Contexto**: `FR-03.2` prohíbe eliminar o sobrescribir un registro `SIGNED`, pero no detalla qué campos son obligatorios al firmar ni si un `DRAFT` puede eliminarse.
-   - **Pregunta**: Al firmar (`POST /medical-records/{recordId}/sign`), ¿es suficiente tener `anamnesis` no vacía o se exige al menos un `Diagnosis` o `Treatment`? Además, ¿se permite descartar (`DELETE`) un registro mientras permanezca en `DRAFT` (borrado lógico o físico) o los borradores tampoco pueden eliminarse?
-
-6. **`OPEN_QUESTION-06` (Visibilidad de borradores y orden en `FR-03.3` Timeline)**:
-   - **Contexto**: `FR-03.3` define una línea temporal cronológica de visitas, vacunaciones y tratamientos de la mascota.
-   - **Pregunta**: ¿El endpoint `GET /api/v1/pets/{petId}/medical-timeline` debe incluir registros en estado `DRAFT` junto con los `SIGNED` (distinguidos por insignia), o solo registros `SIGNED`? ¿El orden cronológico por defecto debe ser del más reciente al más antiguo (`visitDate DESC`) o del más antiguo al más reciente (`ASC`)?
+1. **`OPEN_QUESTION-01` (Resuelta — Dependencias `MOD-00`, `MOD-01` y `MOD-02`)**: `000-auth-and-tenants` (`ADR-001`), `001-owners-and-pets` y `002-scheduling-and-appointments` están en estado `ready`. `MOD-03` reutiliza `PetSummarySchema`, `AppointmentSummarySchema` y `VeterinarianSummarySchema` de `@vetflow/shared` y asigna `veterinarianId = currentUserId` desde el JWT.
+2. **`OPEN_QUESTION-02` (Resuelta — Permisos RBAC para `RECEPTIONIST` y `ADMIN`)**: `VET` y `ADMIN` tienen acceso completo de lectura, creación, edición, descarte de `DRAFT`, firma (`SIGNED`) y creación de anexos. `RECEPTIONIST` tiene acceso de **solo lectura** en los endpoints `GET` redactando `internalNotes` a `null`, y recibe `403 Forbidden` en cualquier operación de escritura, firma o anexo.
+3. **`OPEN_QUESTION-03` (Resuelta — `Diagnosis` y `Treatment` sin `MOD-04`)**: `diagnoses` y `treatments` (`TreatmentCategory`: `MEDICATION`, `VACCINATION`, `PROCEDURE`, `DIET`, `OTHER`) se modelan como colecciones estructuradas dentro de `MedicalRecord` con texto clínico libre, sin acoplarse a SKUs de `MOD-04`.
+4. **`OPEN_QUESTION-04` (Resuelta — Estado de `Pet` y vínculo `1:1` con `Appointment`)**: Se permite crear `MedicalRecord` sobre mascotas no eliminadas (`deletedAt === null`) en estado `ACTIVE`, `DECEASED` o `INACTIVE`. El vínculo opcional con `appointmentId` exige relación `1:1` (`409 APPOINTMENT_ALREADY_HAS_MEDICAL_RECORD`) y rechaza citas `CANCELLED` o `NO_SHOW` (`409 APPOINTMENT_NOT_ELIGIBLE`).
+5. **`OPEN_QUESTION-05` (Resuelta — Completitud mínima al firmar y descarte de `DRAFT`)**: Para firmar (`POST /sign`) se exige `anamnesis` no vacía y al menos un `Diagnosis` o un `Treatment` (`409 MEDICAL_RECORD_INCOMPLETE`). Los borradores (`DRAFT`) pueden descartarse físicamente mediante `DELETE` (`204 No Content`), mientras que los registros `SIGNED` devuelven `409 MEDICAL_RECORD_IMMUTABLE`.
+6. **`OPEN_QUESTION-06` (Resuelta — Visibilidad y orden del Timeline `FR-03.3`)**: `GET /api/v1/pets/{petId}/medical-timeline` incluye por defecto registros `SIGNED` y `DRAFT` (filtrables mediante `?status=`) ordenados de más reciente a más antiguo (`visitDate DESC`).

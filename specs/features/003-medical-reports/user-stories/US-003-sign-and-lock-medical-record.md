@@ -9,21 +9,21 @@ priority: high
 # US-003: Firma definitiva y bloqueo inmutable de historia clínica
 
 ## Narrativa
-- **Como** veterinario responsable (`VET`)
+- **Como** veterinario o administrador responsable (`VET`, `ADMIN`)
 - **Quiero** finalizar y firmar (`SIGNED`) un registro clínico que se encuentra en borrador (`DRAFT`)
 - **Para** garantizar su integridad médico-legal impidiendo cualquier modificación o borrado posterior.
 
 ## Criterios de Aceptación
 
-1. **Camino feliz — Firma irreversible de un registro `DRAFT`**
-   - **Dado** un registro médico en estado `DRAFT` en el tenant `T1` con `anamnesis` válida
-   - **Cuando** el veterinario confirma la acción de firma en la interfaz o envía `POST /api/v1/medical-records/{recordId}/sign`
+1. **Camino feliz — Firma irreversible de un registro `DRAFT` completo**
+   - **Dado** un registro médico en estado `DRAFT` en el tenant `T1` con `anamnesis` válida y al menos un `Diagnosis` o un `Treatment`
+   - **Cuando** el usuario autorizado (`VET` o `ADMIN`) confirma la acción de firma en la interfaz o envía `POST /api/v1/medical-records/{recordId}/sign`
    - **Entonces** el sistema cambia de forma irreversible `status` a `"SIGNED"`, registra `signedBy = currentUserId`, `signedAt = now() (UTC)` y `updatedBy`, responde HTTP `200 OK` con el registro firmado, y la UI bloquea los campos de edición mostrando la insignia traducida de `Firmado`/`Signed`.
 
-2. **Bloqueo estricto contra sobrescritura, borrado o doble firma (`FR-03.2`)**
-   - **Dado** un registro médico en estado `SIGNED` en el tenant `T1`
-   - **Cuando** cualquier usuario intenta modificarlo (`PATCH /api/v1/medical-records/{recordId}`), eliminarlo (`DELETE /api/v1/medical-records/{recordId}`) o volver a firmarlo (`POST /api/v1/medical-records/{recordId}/sign`)
-   - **Entonces** la API rechaza la operación con HTTP `409 Conflict` y `{ error: { code: "MEDICAL_RECORD_IMMUTABLE", message, details } }` localizado según `Accept-Language`, sin alterar el registro almacenado.
+2. **Bloqueo por completitud mínima (`409`) o inmutabilidad tras firma (`FR-03.2`)**
+   - **Dado** un registro médico en `DRAFT` sin ningún `Diagnosis` ni `Treatment` (o un registro ya en estado `SIGNED`) en el tenant `T1`
+   - **Cuando** se intenta firmar el `DRAFT` incompleto (`POST .../sign`) o se intenta modificar (`PATCH`), eliminar (`DELETE`) o volver a firmar (`POST .../sign`) un registro `SIGNED`
+   - **Entonces** la API rechaza la operación con HTTP `409 Conflict` y código `MEDICAL_RECORD_INCOMPLETE` (para borrador sin diagnóstico ni tratamiento) o `MEDICAL_RECORD_IMMUTABLE` (para registro `SIGNED`) localizado según `Accept-Language`, sin alterar el registro almacenado.
 
 3. **Control de rol (`RECEPTIONIST`) y diálogo de confirmación bilingüe (`BR-04`)**
    - **Dado** un usuario `RECEPTIONIST` intentando firmar un registro, o un veterinario abriendo el diálogo de confirmación previo a firmar
@@ -32,6 +32,6 @@ priority: high
 
 ## Notas Técnicas
 - **Endpoints**: `POST /api/v1/medical-records/{recordId}/sign`
-- **Roles RBAC**: `VET` (alcance de `ADMIN` sujeto a `OPEN_QUESTION-02`); prohibido para `RECEPTIONIST`.
+- **Roles RBAC**: `VET`, `ADMIN` (confirmado en `OPEN_QUESTION-02`); prohibido para `RECEPTIONIST` (`403 FORBIDDEN`).
 - **Namespaces i18n**: `medicalRecords`, `common`.
-- **Dependencia de decisión**: Confirmar `OPEN_QUESTION-05` sobre requisitos mínimos de completitud al firmar.
+- **Decisiones confirmadas**: `OPEN_QUESTION-05` (completitud mínima al firmar: `anamnesis` + >=1 `Diagnosis` o `Treatment`).

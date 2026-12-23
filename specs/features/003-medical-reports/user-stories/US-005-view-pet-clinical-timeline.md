@@ -18,7 +18,7 @@ priority: high
 1. **Camino feliz — Línea temporal cronológica paginada y filtrable**
    - **Dado** una mascota `P1` en el tenant `T1` con múltiples registros clínicos (consultas, vacunaciones y tratamientos) y anexos
    - **Cuando** un usuario autorizado consulta `GET /api/v1/pets/{petId}/medical-timeline?page=1&limit=20` (con filtro opcional por `recordType` o `status`) o abre la vista de historial clínico de `P1`
-   - **Entonces** la API retorna HTTP `200 OK` con `{ data: [...entradas ordenadas cronológicamente por visitDate...], meta }`, incluyendo resumen de constantes vitales, diagnósticos, tratamientos/vacunaciones y conteo/detalle de anexos, sin mezclar datos de otras mascotas ni de otro tenant.
+   - **Entonces** la API retorna HTTP `200 OK` con `{ data: [...entradas ordenadas por visitDate DESC incluyendo DRAFT y SIGNED por defecto...], meta }`, incluyendo resumen de constantes vitales, diagnósticos, tratamientos/vacunaciones y conteo/detalle de anexos (redactando `internalNotes` a `null` si el rol es `RECEPTIONIST`), sin mezclar datos de otras mascotas ni de otro tenant.
 
 2. **Aislamiento multi-tenant y mascota inexistente o archivada**
    - **Dado** un `petId` inexistente, eliminado lógicamente (`deletedAt != null`) o perteneciente al tenant `T2`
@@ -32,6 +32,6 @@ priority: high
 
 ## Notas Técnicas
 - **Endpoints**: `GET /api/v1/pets/{petId}/medical-timeline`
-- **Roles RBAC**: `VET`, `ADMIN` (visibilidad de `RECEPTIONIST` sujeta a `OPEN_QUESTION-02`).
+- **Roles RBAC**: `VET`, `ADMIN`, `RECEPTIONIST` (solo lectura; `internalNotes` redactado a `null` para `RECEPTIONIST`).
 - **Namespaces i18n**: `medicalRecords`, `pets`, `common`.
-- **Dependencia de decisión**: Confirmar `OPEN_QUESTION-06` sobre inclusión de `DRAFT` y orden por defecto (`DESC` vs. `ASC`).
+- **Decisiones confirmadas**: `OPEN_QUESTION-06` (incluye `DRAFT` + `SIGNED` por defecto ordenados por `visitDate DESC`).
