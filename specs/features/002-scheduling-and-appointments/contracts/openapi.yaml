@@ -1,11 +1,13 @@
 openapi: 3.1.0
 info:
   title: VetFlow — Scheduling & Appointments API (MOD-02)
-  version: 0.1.0
+  version: 1.0.0
   description: >
-    Draft OpenAPI 3.1 contract for VetFlow Module 02 (Scheduling & Appointments).
-    All endpoints enforce multi-tenant isolation via JWT session context (tenantId is never accepted in payloads),
-    validate pet-to-owner ownership within the same clinic, prevent veterinarian schedule overlaps,
+    Validated OpenAPI 3.1 contract for VetFlow Module 02 (Scheduling & Appointments).
+    All endpoints enforce multi-tenant isolation via MOD-00 JWT BearerAuth context
+    (userId, tenantId, role, locale; tenantId is never accepted in payloads),
+    validate pet-to-owner ownership (MOD-01) and active VET role eligibility (MOD-00),
+    prevent veterinarian schedule overlaps across active statuses (SCHEDULED, CONFIRMED, IN_PROGRESS),
     enforce lifecycle state transitions with auditable change history,
     and localize error messages according to the Accept-Language header ('es' | 'en', default 'es').
 servers:
@@ -24,7 +26,7 @@ paths:
     get:
       tags: [Appointments]
       operationId: listAppointments
-      summary: List paginated appointments for the authenticated clinic with schedule filters
+      summary: List paginated appointments for the authenticated clinic with schedule filters (ADMIN, VET, RECEPTIONIST)
       parameters:
         - $ref: '#/components/parameters/AcceptLanguageHeader'
         - $ref: '#/components/parameters/PageQuery'
@@ -39,7 +41,7 @@ paths:
         - name: to
           in: query
           required: false
-          description: Filter appointments with startAt <= to (ISO-8601 UTC date-time).
+          description: Filter appointments with startAt <= to (ISO-8601 UTC date-time; must be >= from).
           schema:
             type: string
             format: date-time
@@ -81,15 +83,13 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
-        '403':
-          $ref: '#/components/responses/ForbiddenError'
         '500':
           $ref: '#/components/responses/InternalError'
 
     post:
       tags: [Appointments]
       operationId: createAppointment
-      summary: Book a new veterinary appointment with ownership and overlap validation
+      summary: Book a new veterinary appointment with ownership, active VET, and overlap validation (ADMIN, VET, RECEPTIONIST)
       parameters:
         - $ref: '#/components/parameters/AcceptLanguageHeader'
       requestBody:
@@ -109,10 +109,8 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
-        '403':
-          $ref: '#/components/responses/ForbiddenError'
         '404':
-          $ref: '#/components/responses/NotFoundError'
+          $ref: '#/components/responses/RelatedResourceNotFoundError'
         '409':
           $ref: '#/components/responses/AppointmentConflictError'
         '500':
@@ -125,7 +123,7 @@ paths:
     get:
       tags: [Appointments]
       operationId: getAppointmentById
-      summary: Get appointment details by ID including owner, pet, and veterinarian summaries
+      summary: Get appointment details by ID including owner, pet, and veterinarian summaries (ADMIN, VET, RECEPTIONIST)
       responses:
         '200':
           description: Appointment details retrieved successfully
@@ -137,17 +135,15 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
-        '403':
-          $ref: '#/components/responses/ForbiddenError'
         '404':
-          $ref: '#/components/responses/NotFoundError'
+          $ref: '#/components/responses/AppointmentNotFoundError'
         '500':
           $ref: '#/components/responses/InternalError'
 
     patch:
       tags: [Appointments]
       operationId: updateAppointment
-      summary: Reschedule or update an active appointment (re-validates ownership and overlap)
+      summary: Reschedule or update an active appointment (ADMIN, VET, RECEPTIONIST; reverts CONFIRMED to SCHEDULED on slot/vet change)
       requestBody:
         required: true
         content:
@@ -165,10 +161,8 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
-        '403':
-          $ref: '#/components/responses/ForbiddenError'
         '404':
-          $ref: '#/components/responses/NotFoundError'
+          $ref: '#/components/responses/AppointmentOrRelatedNotFoundError'
         '409':
           $ref: '#/components/responses/AppointmentConflictError'
         '500':
@@ -181,7 +175,7 @@ paths:
     patch:
       tags: [Appointments]
       operationId: transitionAppointmentStatus
-      summary: Transition appointment lifecycle status (requires cancellationReason when cancelling)
+      summary: Transition appointment lifecycle status (ADMIN, VET, RECEPTIONIST; requires cancellationReason when cancelling)
       requestBody:
         required: true
         content:
@@ -199,10 +193,8 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
-        '403':
-          $ref: '#/components/responses/ForbiddenError'
         '404':
-          $ref: '#/components/responses/NotFoundError'
+          $ref: '#/components/responses/AppointmentNotFoundError'
         '409':
           $ref: '#/components/responses/TransitionConflictError'
         '500':
@@ -215,7 +207,7 @@ paths:
     get:
       tags: [Appointments]
       operationId: listAppointmentHistory
-      summary: Get paginated auditable change history for an appointment
+      summary: Get paginated auditable change history for an appointment (ADMIN, VET, RECEPTIONIST)
       parameters:
         - $ref: '#/components/parameters/PageQuery'
         - $ref: '#/components/parameters/LimitQuery'
@@ -230,10 +222,8 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
-        '403':
-          $ref: '#/components/responses/ForbiddenError'
         '404':
-          $ref: '#/components/responses/NotFoundError'
+          $ref: '#/components/responses/AppointmentNotFoundError'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -250,11 +240,11 @@ components:
       name: Accept-Language
       in: header
       required: false
-      description: Preferred response language for localized error messages ('es' or 'en'). Defaults to 'es'.
+      description: BCP-47 preferred response language for localized error messages (resolved to 'es' or 'en'; defaults to 'es').
       schema:
         type: string
-        enum: [es, en]
         default: es
+        example: es
     PageQuery:
       name: page
       in: query
@@ -516,9 +506,11 @@ components:
         veterinarianId:
           type: string
           format: uuid
+          description: Must reference an ACTIVE User with role VET in the same clinic.
         startAt:
           type: string
           format: date-time
+          description: ISO-8601 UTC start timestamp; must not be in the past (> 5 minutes tolerance).
         durationMinutes:
           type: integer
           minimum: 5
@@ -535,6 +527,10 @@ components:
       type: object
       additionalProperties: false
       minProperties: 1
+      description: >
+        Updates or reschedules an active appointment (non-terminal status).
+        Changing startAt, durationMinutes, or veterinarianId on a CONFIRMED appointment
+        automatically reverts its status to SCHEDULED and records the transition in history.
       properties:
         ownerId:
           type: string
@@ -545,9 +541,11 @@ components:
         veterinarianId:
           type: string
           format: uuid
+          description: Must reference an ACTIVE User with role VET in the same clinic.
         startAt:
           type: string
           format: date-time
+          description: ISO-8601 UTC start timestamp; must not be in the past (> 5 minutes tolerance).
         durationMinutes:
           type: integer
           minimum: 5
@@ -562,6 +560,7 @@ components:
         rescheduleReason:
           type: ['string', 'null']
           maxLength: 500
+          description: Optional reason recorded in AppointmentChangeHistory.
 
     TransitionAppointmentStatusRequest:
       type: object
@@ -650,9 +649,10 @@ components:
             code:
               type: string
               description: >
-                Stable English SCREAMING_SNAKE_CASE error code (e.g., VALIDATION_ERROR, UNAUTHORIZED,
-                FORBIDDEN, APPOINTMENT_NOT_FOUND, OWNER_NOT_FOUND, PET_NOT_FOUND, VETERINARIAN_NOT_FOUND,
-                PET_OWNER_MISMATCH, PET_NOT_ACTIVE, APPOINTMENT_OVERLAP, INVALID_APPOINTMENT_TRANSITION).
+                Stable English SCREAMING_SNAKE_CASE error code (VALIDATION_ERROR, UNAUTHORIZED,
+                APPOINTMENT_NOT_FOUND, OWNER_NOT_FOUND, PET_NOT_FOUND, VETERINARIAN_NOT_FOUND,
+                VETERINARIAN_ROLE_INVALID, PET_OWNER_MISMATCH, PET_NOT_ACTIVE,
+                APPOINTMENT_OVERLAP, INVALID_APPOINTMENT_TRANSITION, INTERNAL_ERROR).
             message:
               type: string
               description: Localized human-readable error message matching Accept-Language.
@@ -687,19 +687,8 @@ components:
               code: UNAUTHORIZED
               message: Se requiere autenticación válida.
               details: []
-    ForbiddenError:
-      description: Authenticated user lacks required role
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ApiErrorEnvelope'
-          example:
-            error:
-              code: FORBIDDEN
-              message: No tienes permisos para realizar esta acción.
-              details: []
-    NotFoundError:
-      description: Appointment, owner, pet, or veterinarian not found in the authenticated tenant
+    AppointmentNotFoundError:
+      description: Appointment not found in the authenticated tenant
       content:
         application/json:
           schema:
@@ -709,8 +698,71 @@ components:
               code: APPOINTMENT_NOT_FOUND
               message: No se encontró la cita solicitada.
               details: []
+    RelatedResourceNotFoundError:
+      description: Owner, pet, or veterinarian not found in the authenticated tenant
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          examples:
+            ownerNotFound:
+              summary: Owner not found
+              value:
+                error:
+                  code: OWNER_NOT_FOUND
+                  message: No se encontró el propietario solicitado.
+                  details: []
+            petNotFound:
+              summary: Pet not found
+              value:
+                error:
+                  code: PET_NOT_FOUND
+                  message: No se encontró la mascota solicitada.
+                  details: []
+            veterinarianNotFound:
+              summary: Veterinarian not found or inactive
+              value:
+                error:
+                  code: VETERINARIAN_NOT_FOUND
+                  message: No se encontró el veterinario solicitado.
+                  details: []
+    AppointmentOrRelatedNotFoundError:
+      description: Appointment, owner, pet, or veterinarian not found in the authenticated tenant
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorEnvelope'
+          examples:
+            appointmentNotFound:
+              summary: Appointment not found
+              value:
+                error:
+                  code: APPOINTMENT_NOT_FOUND
+                  message: No se encontró la cita solicitada.
+                  details: []
+            ownerNotFound:
+              summary: Owner not found
+              value:
+                error:
+                  code: OWNER_NOT_FOUND
+                  message: No se encontró el propietario solicitado.
+                  details: []
+            petNotFound:
+              summary: Pet not found
+              value:
+                error:
+                  code: PET_NOT_FOUND
+                  message: No se encontró la mascota solicitada.
+                  details: []
+            veterinarianNotFound:
+              summary: Veterinarian not found or inactive
+              value:
+                error:
+                  code: VETERINARIAN_NOT_FOUND
+                  message: No se encontró el veterinario solicitado.
+                  details: []
     AppointmentConflictError:
-      description: Ownership mismatch (PET_OWNER_MISMATCH, PET_NOT_ACTIVE), veterinarian slot overlap (APPOINTMENT_OVERLAP), or terminal state edit (INVALID_APPOINTMENT_TRANSITION)
+      description: Ownership mismatch (PET_OWNER_MISMATCH, PET_NOT_ACTIVE), invalid veterinarian role (VETERINARIAN_ROLE_INVALID), schedule overlap (APPOINTMENT_OVERLAP), or terminal state edit (INVALID_APPOINTMENT_TRANSITION)
       content:
         application/json:
           schema:
@@ -736,6 +788,16 @@ components:
                     - field: petId
                       message: La mascota debe estar activa.
                       code: PET_NOT_ACTIVE
+            veterinarianRoleInvalid:
+              summary: Selected user does not have VET role
+              value:
+                error:
+                  code: VETERINARIAN_ROLE_INVALID
+                  message: El usuario seleccionado no tiene rol de veterinario (VET).
+                  details:
+                    - field: veterinarianId
+                      message: Solo los usuarios activos con rol VET pueden asignarse a una cita.
+                      code: VETERINARIAN_ROLE_INVALID
             overlap:
               summary: Veterinarian schedule overlap
               value:
@@ -746,6 +808,13 @@ components:
                     - field: startAt
                       message: Horario solapado con otra cita existente.
                       code: APPOINTMENT_OVERLAP
+            terminalEdit:
+              summary: Attempt to edit a terminal appointment
+              value:
+                error:
+                  code: INVALID_APPOINTMENT_TRANSITION
+                  message: No se puede modificar ni reprogramar una cita en estado terminal.
+                  details: []
     TransitionConflictError:
       description: Forbidden appointment status transition (e.g., CANCELLED to COMPLETED)
       content:
