@@ -32,6 +32,6 @@ priority: medium
 
 ## Notas Técnicas
 - **Endpoints**: `POST /api/v1/medical-records/{recordId}/addendums`, `GET /api/v1/medical-records/{recordId}/addendums`
-- **Roles RBAC**: Creación: `VET` (y `ADMIN` sujeto a `OPEN_QUESTION-02`), prohibido `RECEPTIONIST`. Lectura: alineada con `US-002`.
+- **Roles RBAC**: Creación: `VET`, `ADMIN`; prohibido para `RECEPTIONIST` (`403 FORBIDDEN`). Lectura: `VET`, `ADMIN`, `RECEPTIONIST`.
 - **Namespaces i18n**: `medicalRecords`, `common`.
 - **Inmutabilidad**: No se exponen operaciones `PATCH` ni `DELETE` sobre anexos.
